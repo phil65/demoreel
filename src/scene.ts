@@ -8,8 +8,94 @@ import { easeAimed, makePath, mulberry32, type Point, sleep, travelDuration } fr
 import type { ScreencastRecorder } from "./recorder.ts";
 import type { ActionRecord, Box, Caption, CursorSample, Depth, Viewport, ZoomHint } from "./types.ts";
 
-/** A CSS/Playwright selector string or a Playwright Locator. */
-export type Target = string | Locator;
+/** Accessibility-first target spec mapped to Playwright's `getBy*` / `locator` methods. */
+export type TargetSpec =
+	| { role: Parameters<Page["getByRole"]>[0]; name?: string | RegExp; exact?: boolean; nth?: number }
+	| { label: string | RegExp; exact?: boolean; nth?: number }
+	| { placeholder: string | RegExp; exact?: boolean; nth?: number }
+	| { text: string | RegExp; exact?: boolean; nth?: number }
+	| { testId: string | RegExp; nth?: number }
+	| { css: string; nth?: number };
+
+/** A CSS/Playwright selector string, a Playwright Locator, or a structured TargetSpec. */
+export type Target = string | Locator | TargetSpec;
+
+function isLocator(target: unknown): target is Locator {
+	return typeof target === "object" && target !== null && typeof (target as Locator).filter === "function";
+}
+
+function isPoint(target: Target | Point): target is Point {
+	return (
+		typeof target === "object" &&
+		target !== null &&
+		!isLocator(target) &&
+		"x" in target &&
+		"y" in target &&
+		typeof target.x === "number" &&
+		typeof target.y === "number"
+	);
+}
+
+function isScrollDelta(target: Target | { by: number }): target is { by: number } {
+	return typeof target === "object" && target !== null && !isLocator(target) && "by" in target && typeof target.by === "number";
+}
+
+function formatMatch(v: string | RegExp): string {
+	return typeof v === "string" ? JSON.stringify(v) : String(v);
+}
+
+/**
+ * Resolves a Target to a Playwright Locator filtered to visible matches.
+ * Uses `.nth(nth)` when `nth` is specified on a TargetSpec, otherwise `.first()`.
+ */
+export function resolveTarget(page: Page, target: Target): Locator {
+	if (typeof target === "string") {
+		return page.locator(target).filter({ visible: true }).first();
+	}
+	if (isLocator(target)) {
+		return target.filter({ visible: true }).first();
+	}
+	let loc: Locator;
+	if ("role" in target) {
+		const opts: { name?: string | RegExp; exact?: boolean } = {};
+		if (target.name !== undefined) opts.name = target.name;
+		if (target.exact !== undefined) opts.exact = target.exact;
+		loc = Object.keys(opts).length > 0 ? page.getByRole(target.role, opts) : page.getByRole(target.role);
+	} else if ("label" in target) {
+		loc = target.exact !== undefined ? page.getByLabel(target.label, { exact: target.exact }) : page.getByLabel(target.label);
+	} else if ("placeholder" in target) {
+		loc = target.exact !== undefined ? page.getByPlaceholder(target.placeholder, { exact: target.exact }) : page.getByPlaceholder(target.placeholder);
+	} else if ("text" in target) {
+		loc = target.exact !== undefined ? page.getByText(target.text, { exact: target.exact }) : page.getByText(target.text);
+	} else if ("testId" in target) {
+		loc = page.getByTestId(target.testId);
+	} else {
+		loc = page.locator(target.css);
+	}
+	const visible = loc.filter({ visible: true });
+	return target.nth !== undefined ? visible.nth(target.nth) : visible.first();
+}
+
+/** Readable default label for a Target, used in timeline.json, marks.json and error messages. */
+export function describeTarget(target: Target): string {
+	if (typeof target === "string") return target;
+	if (isLocator(target)) return String(target);
+	let base: string;
+	if ("role" in target) {
+		base = target.name !== undefined ? `${target.role} ${formatMatch(target.name)}` : target.role;
+	} else if ("label" in target) {
+		base = `label ${formatMatch(target.label)}`;
+	} else if ("placeholder" in target) {
+		base = `placeholder ${formatMatch(target.placeholder)}`;
+	} else if ("text" in target) {
+		base = `text ${formatMatch(target.text)}`;
+	} else if ("testId" in target) {
+		base = `testId ${formatMatch(target.testId)}`;
+	} else {
+		base = `css ${target.css}`;
+	}
+	return target.nth !== undefined ? `${base} [${target.nth}]` : base;
+}
 
 /** Attribute that marks a zoom anchor: actions inside it zoom onto the anchor's box. */
 export const ZOOM_ATTRIBUTE = "data-demoreel-zoom";
@@ -41,7 +127,7 @@ export const DEFAULT_PACING: PacingOptions = {
 export interface ActionOptions {
 	/** Zoom onto the target (click/type default true, hover default false). */
 	zoom?: boolean | ZoomHint;
-	/** Shown in timeline.json / marks.json (default: the selector). */
+	/** Shown in timeline.json / marks.json (default: derived from the target). */
 	label?: string;
 	/** Wait for a navigation started by this click. */
 	navigates?: boolean;
@@ -159,15 +245,15 @@ export class Scene {
 
 	private locate(target: Target): Locator {
 		// Prefer the first *visible* match (docs sites often duplicate nav for mobile drawers).
-		const loc = typeof target === "string" ? this.page.locator(target) : target;
-		return loc.filter({ visible: true }).first();
+		return resolveTarget(this.page, target);
 	}
 
-	private async inspect(loc: Locator): Promise<Inspected> {
+	private async inspect(loc: Locator, target?: Target): Promise<Inspected> {
 		try {
 			await loc.waitFor({ state: "visible", timeout: 10_000 });
 		} catch (e) {
-			throw new Error(`target not visible on ${this.page.url()}: ${loc} (${(e as Error).message.split("\n")[0]})`);
+			const name = target !== undefined ? describeTarget(target) : String(loc);
+			throw new Error(`target not visible on ${this.page.url()}: ${name} (${(e as Error).message.split("\n")[0]})`);
 		}
 		const info = await loc.evaluate((el, attr) => {
 			const r = el.getBoundingClientRect();
@@ -197,10 +283,10 @@ export class Scene {
 	/** Scrolls the target into view (animated, recorded) if needed and returns its box. */
 	private async prepare(target: Target) {
 		const loc = this.locate(target);
-		let info = await this.inspect(loc);
+		let info = await this.inspect(loc, target);
 		if (!this.inViewport(info.box)) {
 			await this.scrollTo(loc);
-			info = await this.inspect(loc);
+			info = await this.inspect(loc, target);
 		}
 		return { loc, ...info };
 	}
@@ -299,7 +385,7 @@ export class Scene {
 			zoomBox: anchor?.box,
 			zoom: applyZoomAnchor(opts.zoom ?? true, anchor),
 			point: { ...this.cursor },
-			label: opts.label ?? labelOf(target),
+			label: opts.label ?? describeTarget(target),
 		});
 		await sleep(this.ms(this.pacing.afterClick));
 		if (opts.navigates || this.page.url() !== urlBefore) {
@@ -333,7 +419,7 @@ export class Scene {
 			zoomBox: anchor?.box,
 			zoom: applyZoomAnchor(opts.zoom ?? true, anchor),
 			point,
-			label: opts.label ?? labelOf(target),
+			label: opts.label ?? describeTarget(target),
 			text,
 		});
 		await sleep(this.ms(this.pacing.afterType));
@@ -363,7 +449,7 @@ export class Scene {
 			box,
 			zoomBox: anchor?.box,
 			zoom: applyZoomAnchor(opts.zoom ?? false, anchor),
-			label: opts.label ?? labelOf(target),
+			label: opts.label ?? describeTarget(target),
 		});
 	}
 
@@ -374,7 +460,7 @@ export class Scene {
 	async scroll(target: Target | { by: number }, opts: { duration?: number } = {}) {
 		await this.ensureRecording();
 		await sleep(this.ms(this.pacing.beforeAction));
-		if (typeof target === "object" && "by" in target) {
+		if (isScrollDelta(target)) {
 			await this.animateScroll(null, target.by, opts.duration);
 		} else {
 			await this.scrollTo(this.locate(target), opts.duration);
@@ -434,14 +520,14 @@ export class Scene {
 	async moveTo(target: Target | Point, opts: { label?: string } = {}) {
 		await this.ensureRecording();
 		const startMs = this.now();
-		if (typeof target === "object" && "x" in target && "y" in target && !("locator" in target)) {
+		if (isPoint(target)) {
 			await this.travel({ x: target.x, y: target.y });
 			this.record({ kind: "move", startMs, arriveMs: this.now(), label: opts.label });
 			return;
 		}
-		const { box, kind } = await this.prepare(target as Target);
+		const { box, kind } = await this.prepare(target);
 		await this.travel(this.aimPoint(box), box, kind);
-		this.record({ kind: "move", startMs, arriveMs: this.now(), box, zoom: false, label: opts.label ?? labelOf(target as Target) });
+		this.record({ kind: "move", startMs, arriveMs: this.now(), box, zoom: false, label: opts.label ?? describeTarget(target) });
 	}
 
 	/**
@@ -461,7 +547,7 @@ export class Scene {
 			endMs: startMs + duration,
 			box,
 			zoom: Object.keys(hint).length ? hint : true,
-			label: opts.label ?? labelOf(target),
+			label: opts.label ?? describeTarget(target),
 		});
 		if (opts.wait) await sleep(duration);
 	}
@@ -510,7 +596,7 @@ export class Scene {
 			box,
 			zoomBox: anchor?.box,
 			zoom: applyZoomAnchor(opts.zoom ?? false, anchor),
-			label: opts.label ?? labelOf(target),
+			label: opts.label ?? describeTarget(target),
 		});
 		if (opts.wait) await sleep(duration);
 	}
@@ -534,8 +620,4 @@ export class Scene {
 		this.captions.push({ text, startMs, endMs: startMs + duration });
 		if (opts.wait) await sleep(duration);
 	}
-}
-
-function labelOf(target: Target): string | undefined {
-	return typeof target === "string" ? target : undefined;
 }

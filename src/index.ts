@@ -4,10 +4,13 @@ export {
 	type ActionOptions,
 	applyZoomAnchor,
 	DEFAULT_PACING,
+	describeTarget,
 	type HighlightOptions,
 	type PacingOptions,
+	resolveTarget,
 	Scene,
 	type Target,
+	type TargetSpec,
 	ZOOM_ATTRIBUTE,
 	type ZoomOptions as SceneZoomOptions,
 } from "./scene.ts";

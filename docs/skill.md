@@ -21,17 +21,20 @@ export default defineScenario({
 	async run(scene) {
 		await scene.goto("http://localhost:3000/");
 		await scene.caption("Pay in two clicks", { duration: 2800 });
-		await scene.click("text=Add to cart", { label: "add to cart" });
+		await scene.click({ role: "button", name: "Add to cart" });
 		await scene.click("#checkout", { navigates: true });
-		await scene.type("#card", "4242 4242 4242 4242");
+		await scene.type({ label: "Card number" }, "4242 4242 4242 4242");
 		await scene.zoom("#total", { depth: 3, duration: 2000, wait: true });
 		await scene.highlight(".receipt", { duration: 1800 });
 	},
 });
 ```
 
-- Use stable selectors (ids, roles, `text=`), give every important action a `label`: labels show
-  up in `timeline.json`, `marks.json` and the sheet.
+- Prefer structured accessibility targets (`{ role: "button", name: "Save" }`,
+  `{ label: "Email" }`, `{ placeholder }`, `{ text }`, `{ testId }`, `{ css }`, optional
+  `exact` / `nth`): `role` and `label` specs are the most stable choice and automatically
+  produce readable default labels in `timeline.json`, `marks.json` and the sheet. Give
+  important actions an explicit `label` when you want a shorter or clearer name.
 - One idea per caption, 2.5-3.5 s each; start the caption before the action it explains.
 - Navigation clicks need `navigates: true`.
 - Name the file `*.scenario.ts` in an ESM package, `*.scenario.mts` otherwise.

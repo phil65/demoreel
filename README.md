@@ -100,8 +100,12 @@ Each run writes into `out/<name>/`:
 | `zoom(target, { depth, duration, context, wait })` | explicit zoom that overrides automatic ones in its window |
 | `highlight(target, { duration, color, zoom })` | outline drawn into the page around an element |
 
-`target` is a CSS / Playwright selector or a `Locator`; the first visible match is used and
-scrolled into view if needed. `scene.page` is the raw Playwright page.
+`target` is a structured accessibility-first spec (`{ role, name?, exact?, nth? }`,
+`{ label, exact?, nth? }`, `{ placeholder, exact?, nth? }`, `{ text, exact?, nth? }`,
+`{ testId, nth? }`, `{ css, nth? }`), a CSS / Playwright selector string, or a `Locator` — e.g.
+`scene.click({ role: "button", name: "Save" })`. The first visible match (or `nth` visible match
+when given) is used and scrolled into view if needed; structured targets also produce readable
+default labels in `timeline.json` and `marks.json`. `scene.page` is the raw Playwright page.
 
 Scenario options: `viewport`, `cssZoom` (crisper text: lay out at a smaller size and scale
 up), `serve` (static dir served at `ctx.baseUrl`), `colorScheme`, `seed`, `pacing`
