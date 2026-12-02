@@ -5,8 +5,12 @@
  */
 import type { Locator, Page } from "playwright";
 import { easeAimed, makePath, mulberry32, type Point, sleep, travelDuration } from "./motion.ts";
-import type { ScreencastRecorder } from "./recorder.ts";
 import type { ActionRecord, Box, Caption, CursorSample, Depth, Viewport, ZoomHint } from "./types.ts";
+
+/** Minimal recording clock (satisfied by ScreencastRecorder and dry-run clocks). */
+export interface SceneClock {
+	now(): number;
+}
 
 /** Accessibility-first target spec mapped to Playwright's `getBy*` / `locator` methods. */
 export type TargetSpec =
@@ -190,8 +194,9 @@ export class Scene {
 	private cursorKind: CursorKind = "arrow";
 	private cursorBox: Box | null = null;
 	private rand: () => number;
-	private recorder: ScreencastRecorder | null = null;
-	private startRecording: () => Promise<ScreencastRecorder>;
+	private recorder: SceneClock | null = null;
+	private startRecording: () => Promise<SceneClock>;
+	private fast: boolean;
 	pacing: PacingOptions;
 	/** The underlying Playwright page, for anything the Scene API does not cover. */
 	readonly page: Page;
@@ -200,12 +205,13 @@ export class Scene {
 	constructor(
 		page: Page,
 		viewport: Viewport,
-		startRecording: () => Promise<ScreencastRecorder>,
-		opts: { seed?: number; pacing?: Partial<PacingOptions> } = {},
+		startRecording: () => Promise<SceneClock>,
+		opts: { seed?: number; pacing?: Partial<PacingOptions>; fast?: boolean } = {},
 	) {
 		this.page = page;
 		this.viewport = viewport;
 		this.startRecording = startRecording;
+		this.fast = Boolean(opts.fast);
 		this.rand = mulberry32(opts.seed ?? 42);
 		this.pacing = { ...DEFAULT_PACING, ...opts.pacing };
 		this.cursor = { x: viewport.width * 0.62, y: viewport.height * 0.72 };
@@ -238,7 +244,7 @@ export class Scene {
 	}
 
 	private ms(v: number) {
-		return v / this.pacing.speed;
+		return this.fast ? 0 : v / this.pacing.speed;
 	}
 
 	// ---- helpers ------------------------------------------------------------------------------
@@ -310,7 +316,7 @@ export class Scene {
 		await this.ensureRecording();
 		const from = { ...this.cursor };
 		const dist = Math.hypot(to.x - from.x, to.y - from.y);
-		const duration = travelDuration(dist, target ? Math.min(target.width, target.height) : 40, this.pacing.speed);
+		const duration = this.fast ? 0 : travelDuration(dist, target ? Math.min(target.width, target.height) : 40, this.pacing.speed);
 		if (duration > 0) {
 			const path = makePath(from, to, this.rand);
 			const t0 = performance.now();
@@ -406,10 +412,14 @@ export class Scene {
 		await this.clickHere();
 		if (opts.clear) await loc.fill("");
 		await sleep(this.ms(180));
-		for (const ch of text) {
-			await this.page.keyboard.type(ch);
-			const base = this.pacing.typeDelay * (0.55 + this.rand() * 0.9);
-			await sleep(this.ms(ch === " " ? base * 1.6 : base));
+		if (this.fast) {
+			await this.page.keyboard.type(text);
+		} else {
+			for (const ch of text) {
+				await this.page.keyboard.type(ch);
+				const base = this.pacing.typeDelay * (0.55 + this.rand() * 0.9);
+				await sleep(this.ms(ch === " " ? base * 1.6 : base));
+			}
 		}
 		this.record({
 			kind: "type",
@@ -495,16 +505,20 @@ export class Scene {
 			const max = scroller.scrollHeight - scroller.clientHeight;
 			const to = Math.max(0, Math.min(max, from + args.delta));
 			const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
-			await new Promise<void>((resolve) => {
-				const t0 = performance.now();
-				const step = () => {
-					const t = Math.min(1, (performance.now() - t0) / args.dur);
-					scroller.scrollTop = from + (to - from) * ease(t);
-					if (t < 1) requestAnimationFrame(step);
-					else resolve();
-				};
-				requestAnimationFrame(step);
-			});
+			if (args.dur <= 0) {
+				scroller.scrollTop = to;
+			} else {
+				await new Promise<void>((resolve) => {
+					const t0 = performance.now();
+					const step = () => {
+						const t = Math.min(1, (performance.now() - t0) / args.dur);
+						scroller.scrollTop = from + (to - from) * ease(t);
+						if (t < 1) requestAnimationFrame(step);
+						else resolve();
+					};
+					requestAnimationFrame(step);
+				});
+			}
 			html.style.scrollBehavior = prevBehavior;
 		};
 		// <html> has no scrollable parent, so it resolves to the document scroller.
@@ -549,7 +563,7 @@ export class Scene {
 			zoom: Object.keys(hint).length ? hint : true,
 			label: opts.label ?? describeTarget(target),
 		});
-		if (opts.wait) await sleep(duration);
+		if (opts.wait && !this.fast) await sleep(duration);
 	}
 
 	/** Draws an outline around an element in the page (recorded, so it zooms with the page). */
@@ -598,7 +612,7 @@ export class Scene {
 			zoom: applyZoomAnchor(opts.zoom ?? false, anchor),
 			label: opts.label ?? describeTarget(target),
 		});
-		if (opts.wait) await sleep(duration);
+		if (opts.wait && !this.fast) await sleep(duration);
 	}
 
 	async pause(ms: number) {
@@ -618,6 +632,6 @@ export class Scene {
 		const duration = this.ms(opts.duration ?? 2600);
 		const startMs = this.now();
 		this.captions.push({ text, startMs, endMs: startMs + duration });
-		if (opts.wait) await sleep(duration);
+		if (opts.wait && !this.fast) await sleep(duration);
 	}
 }

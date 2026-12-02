@@ -5,10 +5,21 @@ description: Make or improve a product demo video with demoreel (Playwright scen
 
 # demoreel: the demo video loop
 
-You write a scenario, run it, inspect a contact sheet instead of watching the video, tune,
-and repeat. Never judge a video you have not inspected.
+Inspect the app first, write a scenario, dry-run it with `demoreel inspect`, record and render,
+inspect a contact sheet instead of watching the video, tune, and repeat. Never judge a video
+you have not inspected.
 
-## 1. Write the scenario
+## 1. Inspect the URL (and log in if needed)
+
+```bash
+npx demoreel login http://localhost:3000                     # if auth is required -> .demoreel/auth.json
+npx demoreel inspect http://localhost:3000 --screenshot page.png [--state .demoreel/auth.json]
+```
+
+Read the printed ARIA snapshot (YAML accessibility tree) to pick real, stable role/name or
+selector targets before writing the scenario.
+
+## 2. Write the scenario
 
 ```ts
 import { defineScenario } from "@phil65/demoreel";
@@ -38,8 +49,24 @@ export default defineScenario({
 - One idea per caption, 2.5-3.5 s each; start the caption before the action it explains.
 - Navigation clicks need `navigates: true`.
 - Name the file `*.scenario.ts` in an ESM package, `*.scenario.mts` otherwise.
+- For logged-in apps, set `storageState: "./.demoreel/auth.json"` (relative to the scenario
+  file) or pass `--state .demoreel/auth.json` on the CLI.
 
-## 2. Run
+## 3. Dry-run and inspect the scenario
+
+Verify every selector and check the end state in a second (fast mode: no sleeps, no ffmpeg,
+no output files):
+
+```bash
+npx demoreel inspect checkout.scenario.ts --screenshot end.png
+npx demoreel run checkout.scenario.ts --dry-run
+```
+
+If a step fails, `demoreel inspect` reports the failing action index and error, and
+still prints the ARIA snapshot (and writes `--screenshot`) at the moment of failure. Fix
+broken selectors here before spending time recording.
+
+## 4. Run
 
 ```bash
 npx demoreel run checkout.scenario.ts --out out/checkout      # record + render + sheet
@@ -50,7 +77,7 @@ npx demoreel run checkout.scenario.ts --quality medium       # cheaper drafts
 No GPU (CI, containers): software rendering is slow; draft with `--viewport 1280x720
 --quality source` and render the final 1080p once (30 fps by default; `--fps 60` for smoother motion at twice the render time).
 
-## 3. Inspect
+## 5. Inspect the contact sheet
 
 ```bash
 npx demoreel sheet out/checkout -n 16     # framesheet inspect <mp4> --marks marks.json
@@ -80,7 +107,7 @@ What to look for:
 - **Blank or black tiles** at the start/end: page not loaded at the first `goto`, or the
   ending hold is too short/long.
 
-## 4. Tune without re-recording when you can
+## 6. Tune without re-recording when you can
 
 Zoom and idle changes do not need a new recording:
 
@@ -92,8 +119,8 @@ npx demoreel rezoom out/checkout --no-auto-zoom --render      # only explicit sc
 
 Changes to actions, captions, pacing, selectors or `look` need `demoreel run` again.
 
-## 5. Repeat
+## 7. Repeat
 
-Run -> sheet -> fix the worst problem -> run again, until the sheet has no findings you can
+Inspect -> dry-run -> run -> sheet -> fix the worst problem -> run again, until the sheet has no findings you can
 fix and every tile shows what its caption says. Report the final MP4 path, its duration and
 the sheet, and mention anything you could not fix.

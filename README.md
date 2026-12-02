@@ -61,8 +61,12 @@ npx demoreel doctor                  # checks Chromium, ffmpeg, GPU, framesheet
 
 ```
 demoreel run <scenario.ts|js>     record, write project, render MP4, contact sheet
-    --out DIR  --no-render  --fps 30  --quality medium|good|source  --[no-]gpu
-    --trim-idle  --speed 1.5  --viewport 1280x720  --headed  -n 12  --framesheet auto|off
+    --out DIR  --no-render  --dry-run  --state FILE  --fps 30  --quality medium|good|source
+    --[no-]gpu  --trim-idle  --speed 1.5  --viewport 1280x720  --headed  -n 12  --framesheet auto|off
+demoreel inspect <url|scenario>   ARIA snapshot (+ optional --screenshot) of a page or scenario end state
+    --screenshot FILE  --state FILE  --viewport 1280x800  --headed
+demoreel login <url>              sign in in headed Chromium and save storageState (default .demoreel/auth.json)
+    --state FILE  --viewport 1280x800
 demoreel render <project.openscreen> [--out FILE.mp4 --fps --quality --[no-]gpu]
 demoreel rezoom <outdir>          re-derive zooms / idle cuts / marks from timeline.json
     --max-depth 4  --lead 350  --hold 800  --no-auto-zoom  --options JSON
@@ -108,14 +112,50 @@ when given) is used and scrolled into view if needed; structured targets also pr
 default labels in `timeline.json` and `marks.json`. `scene.page` is the raw Playwright page.
 
 Scenario options: `viewport`, `cssZoom` (crisper text: lay out at a smaller size and scale
-up), `serve` (static dir served at `ctx.baseUrl`), `colorScheme`, `seed`, `pacing`
+up), `serve` (static dir served at `ctx.baseUrl`), `storageState` (Playwright storageState
+JSON, relative to the scenario file), `colorScheme`, `seed`, `pacing`
 (`speed`, `beforeAction`, `afterClick`, `typeDelay`, ...), `zoom` (see below), `look`
 (`wallpaper`, `padding`, `borderRadius`, `shadowIntensity`, `aspectRatio`,
 `captionPosition`), `trimIdle`.
 
-Library: `recordScenario`, `deriveZoomRegions`, `deriveIdleRegions`, `buildProject`,
-`buildCursorData`, `buildMarks`, `renderProject`, `validateProject`, `rezoom`,
-`reviewSheet`, all typed (`dist/index.d.ts`).
+Library: `recordScenario`, `dryRunScenario`, `resolveStorageState`, `deriveZoomRegions`,
+`deriveIdleRegions`, `buildProject`, `buildCursorData`, `buildMarks`, `renderProject`,
+`validateProject`, `rezoom`, `reviewSheet`, all typed (`dist/index.d.ts`).
+
+### Inspect before you script
+
+Before recording, inspect a URL to see its ARIA tree (and optionally save a PNG) so you can
+pick exact role/name or text targets without guessing:
+
+```bash
+npx demoreel inspect https://your.app --screenshot page.png
+```
+
+Then validate a scenario with a fast dry run (no sleeps, no cursor animation, no ffmpeg, no
+output files):
+
+```bash
+npx demoreel inspect demo.scenario.ts --screenshot end.png   # dry-run + end-state ARIA snapshot
+npx demoreel run demo.scenario.ts --dry-run                  # dry-run with per-action summary
+```
+
+If a step fails, `demoreel inspect` reports which action failed and still prints the ARIA
+snapshot (and writes `--screenshot`) at the moment of failure.
+
+### Logged-in apps
+
+Save a Playwright `storageState` once in a headed browser, then reuse it across inspections
+and recordings:
+
+```bash
+npx demoreel login https://your.app                          # saves .demoreel/auth.json
+npx demoreel inspect https://your.app --state .demoreel/auth.json
+npx demoreel run demo.scenario.ts --state .demoreel/auth.json
+```
+
+Or set `storageState: ".demoreel/auth.json"` in `defineScenario({ ... })` (resolved relative
+to the scenario file; `--state` overrides it relative to cwd). Add `.demoreel/` to
+`.gitignore` — it holds session cookies.
 
 ## How cursor and zoom are derived
 

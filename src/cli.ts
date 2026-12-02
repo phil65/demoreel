@@ -3,15 +3,17 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import type { Page } from "playwright";
 import { COMMANDS, gpuMode, helpText, parseArgs, parseJsonFlag, parseSize, type ParsedArgs, UsageError } from "./args.ts";
 import { readTimeline, rezoom } from "./compose.ts";
 import { checkFfmpeg, DemoreelError, detectGpu, launchChromium } from "./env.ts";
 import { initProject } from "./init.ts";
 import { loadScenario } from "./load.ts";
 import { PACKAGE_ROOT } from "./openscreen.ts";
-import { type RecordOptions, recordScenario } from "./record.ts";
+import { dryRunScenario, type RecordOptions, recordScenario, resolveStorageState } from "./record.ts";
 import { type RenderResult, renderProject, validateProject } from "./render.ts";
 import { findFramesheet, reviewSheet } from "./sheet.ts";
+import type { ActionRecord } from "./types.ts";
 import type { ZoomOptions } from "./zoom.ts";
 
 const fmt = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
@@ -48,17 +50,46 @@ function renderFlags(flags: ParsedArgs["flags"]) {
 	};
 }
 
+function formatActionLine(a: ActionRecord): string {
+	const detail = a.label ? ` ${a.label}` : "";
+	return `ok ${a.kind}${detail} ${fmt(Math.max(0, a.endMs - a.startMs))}`;
+}
+
 async function cmdRun({ positionals, flags }: ParsedArgs) {
 	const file = path.resolve(positionals[0]);
 	if (!fs.existsSync(file)) throw new DemoreelError(`scenario not found: ${file}`, "demoreel init   (scaffolds one)");
 	const scenario = await loadScenario(file);
-	const out = path.resolve(String(flags.out ?? path.join("out", scenario.name)));
 	const overrides: NonNullable<RecordOptions["overrides"]> = {};
 	if (flags.viewport) overrides.viewport = parseSize(String(flags.viewport));
 	if (flags.speed !== undefined) overrides.pacing = { ...scenario.pacing, speed: Number(flags.speed) };
 	if (flags["trim-idle"] !== undefined) overrides.trimIdle = Boolean(flags["trim-idle"]) && (scenario.trimIdle || true);
+	const storageState = flags.state ? String(flags.state) : undefined;
+	if (flags["dry-run"]) {
+		const res = await dryRunScenario(scenario, {
+			scenarioFile: file,
+			overrides,
+			storageState,
+			headed: Boolean(flags.headed),
+		});
+		for (const a of res.actions) console.log(formatActionLine(a));
+		if (!res.ok && res.error) {
+			log(`FAIL action #${res.error.actionIndex}: ${res.error.message}`);
+			process.exitCode = 1;
+			return;
+		}
+		log(`dry-run "${scenario.name}": ${res.actions.length} actions ok (${fmt(res.durationMs)})`);
+		return;
+	}
+	const out = path.resolve(String(flags.out ?? path.join("out", scenario.name)));
 	log(`recording "${scenario.name}" -> ${out}`);
-	const rec = await recordScenario(scenario, { outDir: out, scenarioFile: file, overrides, headed: Boolean(flags.headed), log });
+	const rec = await recordScenario(scenario, {
+		outDir: out,
+		scenarioFile: file,
+		overrides,
+		storageState,
+		headed: Boolean(flags.headed),
+		log,
+	});
 	const { result, timeline } = rec;
 	log(
 		`  recorded ${fmt(result.durationMs)}, ${result.frameCount} frames @ ${result.frameSize.width}x${result.frameSize.height}, ` +
@@ -161,6 +192,157 @@ async function cmdSheet({ positionals, flags }: ParsedArgs) {
 	if (sheet.report) console.log(sheet.report);
 }
 
+async function cmdLogin({ positionals, flags }: ParsedArgs) {
+	const url = positionals[0];
+	const statePath = path.resolve(String(flags.state ?? path.join(".demoreel", "auth.json")));
+	const viewport = flags.viewport ? parseSize(String(flags.viewport)) : { width: 1280, height: 800 };
+	const browser = await launchChromium({ headless: false });
+	let context: Awaited<ReturnType<typeof browser.newContext>> | null = null;
+	let timer: ReturnType<typeof setInterval> | null = null;
+	try {
+		context = await browser.newContext({ viewport });
+		const page = await context.newPage();
+		await page.goto(url);
+		log("sign in, then close the window");
+
+		let lastState: Awaited<ReturnType<typeof context.storageState>> | null = null;
+		let inFlight = false;
+		const capture = () => {
+			if (!context || inFlight) return;
+			inFlight = true;
+			context
+				.storageState()
+				.then((s) => {
+					lastState = s;
+				})
+				.catch(() => {})
+				.finally(() => {
+					inFlight = false;
+				});
+		};
+
+		const closed = new Promise<void>((resolve) => {
+			const finish = () => resolve();
+			const watchPage = (p: Page) => {
+				p.on("load", capture);
+				p.on("framenavigated", capture);
+				p.on("close", () => {
+					if (context && context.pages().every((other) => other.isClosed())) finish();
+				});
+			};
+			watchPage(page);
+			context!.on("page", watchPage);
+			context!.on("close", finish);
+			browser.on("disconnected", finish);
+		});
+
+		capture();
+		timer = setInterval(capture, 1500);
+		timer.unref?.();
+		await closed;
+		clearInterval(timer);
+		timer = null;
+
+		fs.mkdirSync(path.dirname(statePath), { recursive: true });
+		try {
+			await context.storageState({ path: statePath });
+		} catch (e) {
+			if (lastState) {
+				fs.writeFileSync(statePath, JSON.stringify(lastState, null, 2));
+			} else {
+				throw new DemoreelError(`could not save login state before browser closed: ${(e as Error).message}`);
+			}
+		}
+		log(`saved login state: ${statePath}`);
+		log("add .demoreel/ to .gitignore (it holds session cookies)");
+	} finally {
+		if (timer) clearInterval(timer);
+		await context?.close().catch(() => {});
+		await browser.close().catch(() => {});
+	}
+}
+
+async function capturePageInspect(
+	page: Page,
+	screenshotPath: string | undefined,
+): Promise<{ snapshot?: string; screenshotSaved: boolean; error?: string }> {
+	let snapshot: string | undefined;
+	let screenshotSaved = false;
+	const errors: string[] = [];
+	try {
+		snapshot = await page.locator("body").ariaSnapshot();
+	} catch (e) {
+		errors.push(`aria snapshot failed: ${e instanceof Error ? e.message : String(e)}`);
+	}
+	if (screenshotPath) {
+		try {
+			fs.mkdirSync(path.dirname(screenshotPath), { recursive: true });
+			await page.screenshot({ path: screenshotPath });
+			screenshotSaved = true;
+		} catch (e) {
+			errors.push(`screenshot failed: ${e instanceof Error ? e.message : String(e)}`);
+		}
+	}
+	return { snapshot, screenshotSaved, error: errors.length ? errors.join("; ") : undefined };
+}
+
+async function cmdInspect({ positionals, flags }: ParsedArgs) {
+	const target = positionals[0];
+	const screenshotPath = flags.screenshot ? path.resolve(String(flags.screenshot)) : undefined;
+	const stateFlag = flags.state ? String(flags.state) : undefined;
+	const headed = Boolean(flags.headed);
+
+	if (/^(https?|file):\/\//i.test(target)) {
+		const storageState = resolveStorageState(stateFlag);
+		const viewport = flags.viewport ? parseSize(String(flags.viewport)) : { width: 1280, height: 800 };
+		const browser = await launchChromium({ headless: !headed });
+		try {
+			const context = await browser.newContext({
+				viewport,
+				deviceScaleFactor: 1,
+				...(storageState ? { storageState } : {}),
+			});
+			const page = await context.newPage();
+			await page.goto(target, { waitUntil: "load" });
+			const cap = await capturePageInspect(page, screenshotPath);
+			if (cap.snapshot !== undefined) console.log(cap.snapshot);
+			if (cap.screenshotSaved && screenshotPath) log(`screenshot: ${screenshotPath}`);
+			if (cap.error) {
+				log(`warning: ${cap.error}`);
+				if (cap.snapshot === undefined) process.exitCode = 1;
+			}
+		} finally {
+			await browser.close().catch(() => {});
+		}
+		return;
+	}
+
+	const file = path.resolve(target);
+	if (!fs.existsSync(file)) throw new DemoreelError(`scenario not found: ${file}`, "demoreel init   (scaffolds one)");
+	const scenario = await loadScenario(file);
+	const overrides: NonNullable<RecordOptions["overrides"]> = {};
+	if (flags.viewport) overrides.viewport = parseSize(String(flags.viewport));
+	let cap: { snapshot?: string; screenshotSaved: boolean; error?: string } = { screenshotSaved: false };
+	const res = await dryRunScenario(scenario, {
+		scenarioFile: file,
+		overrides,
+		storageState: stateFlag,
+		headed,
+		atEnd: async (page) => {
+			cap = await capturePageInspect(page, screenshotPath);
+		},
+	});
+	if (!res.ok && res.error) {
+		log(`FAIL action #${res.error.actionIndex}: ${res.error.message}`);
+	} else {
+		log(`dry-run "${scenario.name}": ${res.actions.length} actions ok (${fmt(res.durationMs)})`);
+	}
+	if (cap.screenshotSaved && screenshotPath) log(`screenshot: ${screenshotPath}`);
+	if (cap.error) log(`warning: ${cap.error}`);
+	if (cap.snapshot !== undefined) console.log(cap.snapshot);
+	if (!res.ok) process.exitCode = 1;
+}
+
 function cmdInit({ positionals, flags }: ParsedArgs) {
 	const written = initProject({
 		dir: positionals[0] ?? ".",
@@ -236,6 +418,8 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 		rezoom: cmdRezoom,
 		validate: cmdValidate,
 		sheet: cmdSheet,
+		inspect: cmdInspect,
+		login: cmdLogin,
 		init: cmdInit,
 		doctor: cmdDoctor,
 	};

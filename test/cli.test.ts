@@ -3,8 +3,10 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { COMMANDS, gpuMode, helpText, parseArgs, parseJsonFlag, parseSize, UsageError } from "../src/args.ts";
+import { DemoreelError } from "../src/env.ts";
 import { initProject, scenarioTemplate } from "../src/init.ts";
 import { loadScenario } from "../src/load.ts";
+import { resolveStorageState } from "../src/record.ts";
 import { resolveInRoot } from "../src/server.ts";
 
 describe("parseArgs", () => {
@@ -37,10 +39,40 @@ describe("parseArgs", () => {
 		expect(parseArgs(["run", "--", "--weird.ts"]).positionals).toEqual(["--weird.ts"]);
 		expect(parseArgs([]).command).toBeNull();
 	});
+	it("parses login, inspect and run --dry-run / --state flags", () => {
+		expect(parseArgs(["login", "https://app.test", "--state", "auth.json", "--viewport", "1440x900"])).toMatchObject({
+			command: "login",
+			positionals: ["https://app.test"],
+			flags: { state: "auth.json", viewport: "1440x900" },
+		});
+		expect(
+			parseArgs(["inspect", "https://app.test", "--screenshot", "out.png", "--state", "auth.json", "--viewport", "1280x800", "--headed"]),
+		).toMatchObject({
+			command: "inspect",
+			positionals: ["https://app.test"],
+			flags: { screenshot: "out.png", state: "auth.json", viewport: "1280x800", headed: true },
+		});
+		expect(parseArgs(["inspect", "demo.scenario.ts"])).toMatchObject({
+			command: "inspect",
+			positionals: ["demo.scenario.ts"],
+			flags: {},
+		});
+		expect(parseArgs(["run", "demo.ts", "--dry-run", "--state", ".demoreel/auth.json"])).toMatchObject({
+			command: "run",
+			positionals: ["demo.ts"],
+			flags: { "dry-run": true, state: ".demoreel/auth.json" },
+		});
+		expect(() => parseArgs(["login"])).toThrow(/usage/);
+		expect(() => parseArgs(["inspect"])).toThrow(/usage/);
+	});
 	it("help text lists every command", () => {
 		const h = helpText();
 		for (const c of Object.keys(COMMANDS)) expect(h).toContain(c);
 		expect(helpText("rezoom")).toContain("--max-depth");
+		expect(helpText("inspect")).toContain("--screenshot");
+		expect(helpText("login")).toContain("--state");
+		expect(helpText("run")).toContain("--[no-]dry-run");
+		expect(helpText("run")).toContain("--state");
 	});
 	it("parses sizes and JSON flags", () => {
 		expect(parseSize("1280x720")).toEqual({ width: 1280, height: 720 });
@@ -79,6 +111,30 @@ describe("loadScenario", () => {
 	});
 	it("explains a missing default export", async () => {
 		await expect(loadScenario(fx("bad.scenario.mjs"))).rejects.toThrow(/does not export a scenario/);
+	});
+});
+
+describe("resolveStorageState", () => {
+	it("returns undefined when omitted and resolves existing files relative to baseDir", () => {
+		expect(resolveStorageState(undefined)).toBeUndefined();
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "demoreel-state-"));
+		try {
+			const file = path.join(dir, "auth.json");
+			fs.writeFileSync(file, "{}");
+			expect(resolveStorageState("./auth.json", dir)).toBe(file);
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	});
+	it("throws DemoreelError with login fix when file is missing", () => {
+		let caught: unknown;
+		try {
+			resolveStorageState(".demoreel/missing-auth.json", os.tmpdir());
+		} catch (e) {
+			caught = e;
+		}
+		expect(caught).toBeInstanceOf(DemoreelError);
+		expect((caught as DemoreelError).fix).toBe("demoreel login <url> --state .demoreel/missing-auth.json");
 	});
 });
 

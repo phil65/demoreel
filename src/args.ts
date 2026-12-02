@@ -41,6 +41,8 @@ export const COMMANDS: Record<string, CommandSpec> = {
 			"trim-idle": trimIdle,
 			speed: { type: "number", value: "X", description: "pacing speed multiplier (2 = twice as fast)" },
 			viewport: { type: "string", value: "WxH", description: "override the scenario viewport, e.g. 1280x720" },
+			state: { type: "string", value: "FILE", description: "Playwright storageState JSON (overrides scenario.storageState)" },
+			"dry-run": { type: "boolean", description: "run the scenario fast without ffmpeg, recording, or writing files" },
 			headed: { type: "boolean", description: "show the browser while recording" },
 			frames,
 			framesheet,
@@ -93,6 +95,26 @@ export const COMMANDS: Record<string, CommandSpec> = {
 			marks: { type: "string", value: "FILE", description: "framesheet marks (default: marks.json next to the video)" },
 			frames,
 			framesheet,
+		},
+	},
+	inspect: {
+		usage: "inspect <url|scenario.ts|js>",
+		description: "print a page's ARIA snapshot (or dry-run a scenario and inspect its end state)",
+		positionals: { min: 1, max: 1 },
+		flags: {
+			screenshot: { type: "string", value: "FILE", description: "also write a PNG screenshot of the page" },
+			state: { type: "string", value: "FILE", description: "Playwright storageState JSON (from `demoreel login`)" },
+			viewport: { type: "string", value: "WxH", description: "viewport (default 1280x800 for URLs, scenario viewport otherwise)" },
+			headed: { type: "boolean", description: "show the browser while inspecting" },
+		},
+	},
+	login: {
+		usage: "login <url>",
+		description: "open a headed browser to sign in and save cookies/storageState for scenarios",
+		positionals: { min: 1, max: 1 },
+		flags: {
+			state: { type: "string", value: "FILE", description: "output storageState path (default .demoreel/auth.json)" },
+			viewport: { type: "string", value: "WxH", description: "browser viewport (default 1280x800)" },
 		},
 	},
 	init: {

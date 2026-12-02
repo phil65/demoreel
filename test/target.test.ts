@@ -1,7 +1,6 @@
 import type { Locator, Page } from "playwright";
 import { describe, expect, it } from "vitest";
-import type { ScreencastRecorder } from "../src/recorder.ts";
-import { describeTarget, resolveTarget, Scene, type Target } from "../src/scene.ts";
+import { describeTarget, resolveTarget, Scene, type SceneClock, type Target } from "../src/scene.ts";
 
 interface Call {
 	method: string;
@@ -213,7 +212,7 @@ describe("resolveTarget", () => {
 });
 
 describe("Scene target handling", () => {
-	const fakeRecorder = async () => ({ now: () => 0 }) as unknown as ScreencastRecorder;
+	const fakeRecorder = async (): Promise<SceneClock> => ({ now: () => 0 });
 	const fastPacing = { speed: 1000, beforeAction: 0, afterClick: 0, afterType: 0, aimDwell: 0, typeDelay: 0 };
 
 	it("names the target via describeTarget in inspect() timeout errors", async () => {

@@ -1,14 +1,15 @@
 /** Runs a scenario in headless Chromium, records it and writes the OpenScreen project. */
 import fs from "node:fs";
 import path from "node:path";
+import type { Browser, BrowserContext, Page } from "playwright";
 import { type ComposeResult, compose } from "./compose.ts";
-import { checkFfmpeg, launchChromium } from "./env.ts";
+import { checkFfmpeg, DemoreelError, launchChromium } from "./env.ts";
 import type { IdleOptions } from "./idle.ts";
 import type { LookOptions } from "./project.ts";
 import { ScreencastRecorder } from "./recorder.ts";
-import { type PacingOptions, Scene } from "./scene.ts";
+import { type PacingOptions, Scene, type SceneClock } from "./scene.ts";
 import { type StaticServer, serveStatic } from "./server.ts";
-import type { RecordingResult, Viewport } from "./types.ts";
+import type { ActionRecord, RecordingResult, Viewport } from "./types.ts";
 import type { ZoomOptions } from "./zoom.ts";
 
 export interface ScenarioContext {
@@ -30,6 +31,8 @@ export interface Scenario {
 	cssZoom?: number;
 	/** Static directory (relative to the scenario file) served at `ctx.baseUrl`. */
 	serve?: string;
+	/** Saved Playwright storageState JSON file (relative to the scenario file, like `serve`). */
+	storageState?: string;
 	colorScheme?: "light" | "dark";
 	/** Seed for the cursor-path jitter (same seed => same motion). */
 	seed?: number;
@@ -49,10 +52,12 @@ export function defineScenario(s: Scenario): Scenario {
 export interface RecordOptions {
 	/** Output directory (default: out/<name>). */
 	outDir?: string;
-	/** Path of the scenario file; `serve` is resolved relative to it (default: cwd). */
+	/** Path of the scenario file; `serve` and `storageState` are resolved relative to it (default: cwd). */
 	scenarioFile?: string;
 	/** Override scenario fields (e.g. from CLI flags). */
 	overrides?: Partial<Omit<Scenario, "run" | "name">>;
+	/** Override `scenario.storageState` (resolved relative to cwd). */
+	storageState?: string;
 	/** Show the browser while recording (debugging; the recording then includes OS chrome timing). */
 	headed?: boolean;
 	log?: (msg: string) => void;
@@ -64,32 +69,93 @@ export interface RecordResult extends ComposeResult {
 	zoomRegions: ComposeResult["timeline"]["zoomRegions"];
 }
 
-export async function recordScenario(input: Scenario, opts: RecordOptions = {}): Promise<RecordResult> {
-	const scenario: Scenario = { ...input, ...opts.overrides };
+export interface DryRunError {
+	message: string;
+	/** Index of the failing step: the number of actions that completed before it. */
+	actionIndex: number;
+}
+
+export interface DryRunOptions {
+	/** Path of the scenario file; `serve` and `storageState` are resolved relative to it (default: cwd). */
+	scenarioFile?: string;
+	/** Override scenario fields (e.g. from CLI flags). */
+	overrides?: Partial<Omit<Scenario, "run" | "name">>;
+	/** Override `scenario.storageState` (resolved relative to cwd). */
+	storageState?: string;
+	/** Show the browser while running. */
+	headed?: boolean;
+	/** Called with the Playwright page at the end of the run (both on success and failure), before closing the browser. */
+	atEnd?: (page: Page) => Promise<void> | void;
+	/** Called on failure with the error and page, before `atEnd` and before closing the browser. */
+	onFailure?: (err: DryRunError, page: Page) => Promise<void> | void;
+}
+
+export interface DryRunResult {
+	ok: boolean;
+	actions: ActionRecord[];
+	durationMs: number;
+	error?: DryRunError;
+}
+
+/** Resolves a Playwright storageState file path and throws a clear DemoreelError if missing. */
+export function resolveStorageState(statePath: string | undefined, baseDir = process.cwd()): string | undefined {
+	if (!statePath) return undefined;
+	const resolved = path.resolve(baseDir, statePath);
+	if (!fs.existsSync(resolved)) {
+		throw new DemoreelError(`storageState file not found: ${resolved}`, `demoreel login <url> --state ${statePath}`);
+	}
+	return resolved;
+}
+
+interface SessionOptions {
+	scenarioFile?: string;
+	overrides?: Partial<Omit<Scenario, "run" | "name">>;
+	storageState?: string;
+	headed?: boolean;
+}
+
+interface ScenarioSession {
+	scenario: Scenario;
+	viewport: Viewport;
+	browser: Browser;
+	context: BrowserContext;
+	page: Page;
+	baseUrl: string;
+	close(): Promise<void>;
+}
+
+function mergeScenario(input: Scenario, overrides?: Partial<Omit<Scenario, "run" | "name">>): Scenario {
+	const scenario: Scenario = { ...input, ...overrides };
 	if (!scenario.name || typeof scenario.run !== "function") {
 		throw new Error("a scenario needs a `name` and an async `run(scene, ctx)` (use defineScenario)");
 	}
-	checkFfmpeg();
-	const outDir = path.resolve(opts.outDir ?? path.join("out", scenario.name));
-	const timings: Record<string, number> = {};
-	const t0 = Date.now();
-	fs.mkdirSync(outDir, { recursive: true });
-	const viewport = scenario.viewport ?? { width: 1920, height: 1080 };
-	const framesDir = path.join(outDir, ".frames");
-	fs.rmSync(framesDir, { recursive: true, force: true });
+	return scenario;
+}
 
+/** Shared Chromium context + static server setup for both recording and dry runs. */
+async function openScenarioSession(input: Scenario, opts: SessionOptions): Promise<ScenarioSession> {
+	const scenario = mergeScenario(input, opts.overrides);
 	const baseDir = opts.scenarioFile ? path.dirname(path.resolve(opts.scenarioFile)) : process.cwd();
+	const storageState = opts.storageState
+		? resolveStorageState(opts.storageState, process.cwd())
+		: resolveStorageState(scenario.storageState, baseDir);
+
 	let server: StaticServer | null = null;
 	if (scenario.serve) {
 		const dir = path.resolve(baseDir, scenario.serve);
 		if (!fs.existsSync(dir)) throw new Error(`scenario.serve: ${dir} does not exist`);
 		server = await serveStatic(dir);
 	}
-	const browser = await launchChromium({ headless: !opts.headed });
-	let recorder: ScreencastRecorder | null = null;
-	let scene: Scene | null = null;
+	const viewport = scenario.viewport ?? { width: 1920, height: 1080 };
+	let browser: Browser | null = null;
 	try {
-		const context = await browser.newContext({ viewport, deviceScaleFactor: 1, colorScheme: scenario.colorScheme ?? "light" });
+		browser = await launchChromium({ headless: !opts.headed });
+		const context = await browser.newContext({
+			viewport,
+			deviceScaleFactor: 1,
+			colorScheme: scenario.colorScheme ?? "light",
+			...(storageState ? { storageState } : {}),
+		});
 		if (scenario.cssZoom && scenario.cssZoom !== 1) {
 			await context.addInitScript((z) => {
 				const apply = () => document.documentElement?.style.setProperty("zoom", String(z), "important");
@@ -99,36 +165,62 @@ export async function recordScenario(input: Scenario, opts: RecordOptions = {}):
 			}, scenario.cssZoom);
 		}
 		const page = await context.newPage();
+		const close = async () => {
+			await browser?.close().catch(() => {});
+			await server?.close();
+		};
+		return { scenario, viewport, browser, context, page, baseUrl: server?.url ?? "", close };
+	} catch (e) {
+		await browser?.close().catch(() => {});
+		await server?.close();
+		throw e;
+	}
+}
+
+export async function recordScenario(input: Scenario, opts: RecordOptions = {}): Promise<RecordResult> {
+	const scenario = mergeScenario(input, opts.overrides);
+	checkFfmpeg();
+	const outDir = path.resolve(opts.outDir ?? path.join("out", scenario.name));
+	const timings: Record<string, number> = {};
+	const t0 = Date.now();
+	const session = await openScenarioSession(input, opts);
+	const framesDir = path.join(outDir, ".frames");
+	fs.mkdirSync(outDir, { recursive: true });
+	fs.rmSync(framesDir, { recursive: true, force: true });
+
+	let recorder: ScreencastRecorder | null = null;
+	let scene: Scene | null = null;
+	try {
 		scene = new Scene(
-			page,
-			viewport,
+			session.page,
+			session.viewport,
 			async () => {
-				recorder = new ScreencastRecorder(page, framesDir, { maxWidth: viewport.width, maxHeight: viewport.height });
+				recorder = new ScreencastRecorder(session.page, framesDir, {
+					maxWidth: session.viewport.width,
+					maxHeight: session.viewport.height,
+				});
 				await recorder.start();
 				return recorder;
 			},
-			{ seed: scenario.seed, pacing: scenario.pacing },
+			{ seed: session.scenario.seed, pacing: session.scenario.pacing },
 		);
 		const tRun = Date.now();
-		await scenario.run(scene, { baseUrl: server?.url ?? "" });
+		await session.scenario.run(scene, { baseUrl: session.baseUrl });
 		// Hold the last frame so the final zoom-out and captions finish.
 		const lastCaptionEnd = Math.max(0, ...scene.captions.map((c) => c.endMs));
 		await scene.pause(Math.max(900, lastCaptionEnd - scene.now() + 300));
 		timings.scenarioMs = Date.now() - tRun;
 	} catch (e) {
-		await browser.close().catch(() => {});
-		await server?.close();
+		await session.close();
 		throw e;
 	}
 	const rec = recorder as ScreencastRecorder | null;
 	if (!rec || !scene) {
-		await browser.close().catch(() => {});
-		await server?.close();
+		await session.close();
 		throw new Error("scenario never started recording (call scene.goto first)");
 	}
 	const { durationMs, frameCount } = await rec.stop();
-	await browser.close();
-	await server?.close();
+	await session.close();
 
 	const videoPath = path.join(outDir, "recording.mp4");
 	const tEnc = Date.now();
@@ -139,27 +231,27 @@ export async function recordScenario(input: Scenario, opts: RecordOptions = {}):
 	timings.recordTotalMs = Date.now() - t0;
 
 	const composed = compose({
-		name: scenario.name,
+		name: session.scenario.name,
 		outDir,
 		videoPath,
 		durationMs,
 		frameCount,
-		viewport,
+		viewport: session.viewport,
 		frameSize: rec.frameSize,
 		actions: scene.actions,
 		captions: scene.captions,
 		samples: scene.samples,
 		frameTimes,
 		timings,
-		zoom: scenario.zoom,
-		look: scenario.look,
-		trimIdle: scenario.trimIdle,
+		zoom: session.scenario.zoom,
+		look: session.scenario.look,
+		trimIdle: session.scenario.trimIdle,
 	});
 	const result: RecordingResult = {
 		videoPath,
 		durationMs,
 		frameSize: rec.frameSize,
-		viewport,
+		viewport: session.viewport,
 		samples: scene.samples,
 		actions: scene.actions,
 		captions: scene.captions,
@@ -168,4 +260,41 @@ export async function recordScenario(input: Scenario, opts: RecordOptions = {}):
 		timings,
 	};
 	return { ...composed, result, outDir, zoomRegions: composed.timeline.zoomRegions };
+}
+
+/**
+ * Runs a scenario quickly in fast mode (no ffmpeg, no CDP screencast, no output files).
+ * Invokes `atEnd(page)` on both success and failure before closing the browser and static server.
+ */
+export async function dryRunScenario(input: Scenario, opts: DryRunOptions = {}): Promise<DryRunResult> {
+	const t0 = performance.now();
+	const session = await openScenarioSession(input, opts);
+	try {
+		const startClock = async (): Promise<SceneClock> => {
+			const origin = performance.now();
+			return { now: () => performance.now() - origin };
+		};
+		const scene = new Scene(session.page, session.viewport, startClock, {
+			seed: session.scenario.seed,
+			pacing: session.scenario.pacing,
+			fast: true,
+		});
+		try {
+			await session.scenario.run(scene, { baseUrl: session.baseUrl });
+			const durationMs = Math.round(performance.now() - t0);
+			await opts.atEnd?.(session.page);
+			return { ok: true, actions: scene.actions, durationMs };
+		} catch (e) {
+			const durationMs = Math.round(performance.now() - t0);
+			const error: DryRunError = {
+				message: e instanceof Error ? e.message : String(e),
+				actionIndex: scene.actions.length,
+			};
+			await opts.onFailure?.(error, session.page);
+			await opts.atEnd?.(session.page);
+			return { ok: false, actions: scene.actions, durationMs, error };
+		}
+	} finally {
+		await session.close();
+	}
 }

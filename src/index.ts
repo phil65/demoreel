@@ -1,5 +1,17 @@
 /** demoreel: scripted product demo videos (videos as code), rendered by OpenScreen's exporter. */
-export { type Scenario, type ScenarioContext, type RecordOptions, type RecordResult, defineScenario, recordScenario } from "./record.ts";
+export {
+	type DryRunError,
+	type DryRunOptions,
+	type DryRunResult,
+	type RecordOptions,
+	type RecordResult,
+	type Scenario,
+	type ScenarioContext,
+	defineScenario,
+	dryRunScenario,
+	recordScenario,
+	resolveStorageState,
+} from "./record.ts";
 export {
 	type ActionOptions,
 	applyZoomAnchor,
@@ -9,6 +21,7 @@ export {
 	type PacingOptions,
 	resolveTarget,
 	Scene,
+	type SceneClock,
 	type Target,
 	type TargetSpec,
 	ZOOM_ATTRIBUTE,

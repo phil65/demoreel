@@ -10,7 +10,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { rezoom } from "../src/compose.ts";
 import { loadScenario } from "../src/load.ts";
-import { recordScenario } from "../src/record.ts";
+import { defineScenario, dryRunScenario, recordScenario } from "../src/record.ts";
 import { renderProject, validateProject } from "../src/render.ts";
 import { probeDuration } from "../src/sheet.ts";
 
@@ -82,4 +82,51 @@ describe.skipIf(!enabled)("integration: record + render", () => {
 		},
 		600_000,
 	);
+});
+
+describe.skipIf(!enabled)("integration: dry run", () => {
+	it("dry-runs examples/local-demo.ts quickly and exposes the page in atEnd", async () => {
+		const file = path.join(import.meta.dirname, "..", "examples", "local-demo.ts");
+		const scenario = await loadScenario(file);
+		let snapshot = "";
+		const res = await dryRunScenario(scenario, {
+			scenarioFile: file,
+			atEnd: async (page) => {
+				snapshot = await page.locator("body").ariaSnapshot();
+			},
+		});
+		expect(res.ok).toBe(true);
+		expect(res.actions.length).toBeGreaterThan(0);
+		expect(res.actions.map((a) => a.kind)).toEqual(expect.arrayContaining(["type", "click"]));
+		expect(snapshot).toContain("Ship the demo video");
+	}, 30_000);
+
+	it("reports the failing action and still invokes atEnd", async () => {
+		const scenarioFile = path.join(import.meta.dirname, "..", "examples", "local-demo.ts");
+		const scenario = defineScenario({
+			name: "failing-dry-run",
+			serve: "./demo-app",
+			async run(scene, { baseUrl }) {
+				await scene.goto(`${baseUrl}/`);
+				await scene.click("#add");
+				await scene.click("#does-not-exist-anywhere");
+			},
+		});
+		let sawSnapshot = false;
+		let failure = "";
+		const res = await dryRunScenario(scenario, {
+			scenarioFile,
+			onFailure: (err) => {
+				failure = err.message;
+			},
+			atEnd: async (page) => {
+				const snap = await page.locator("body").ariaSnapshot();
+				sawSnapshot = snap.length > 0;
+			},
+		});
+		expect(res.ok).toBe(false);
+		expect(res.error?.actionIndex).toBe(res.actions.length);
+		expect(failure).toContain("#does-not-exist-anywhere");
+		expect(sawSnapshot).toBe(true);
+	}, 30_000);
 });
