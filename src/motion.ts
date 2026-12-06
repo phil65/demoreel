@@ -22,8 +22,8 @@ export function easeAimed(t: number) {
 /** Movement duration in ms for a given distance and target size. */
 export function travelDuration(distance: number, targetSize = 40, speed = 1): number {
 	if (distance < 2) return 0;
-	const fitts = 260 + 170 * Math.log2(distance / Math.max(targetSize, 8) + 1);
-	return Math.round(Math.min(1400, Math.max(320, fitts)) / speed);
+	const fitts = 190 + 120 * Math.log2(distance / Math.max(targetSize, 8) + 1);
+	return Math.round(Math.min(950, Math.max(240, fitts)) / speed);
 }
 
 /** Deterministic pseudo-random so re-renders of a scenario produce the same motion. */

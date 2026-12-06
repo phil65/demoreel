@@ -121,11 +121,11 @@ export interface PacingOptions {
 
 export const DEFAULT_PACING: PacingOptions = {
 	speed: 1,
-	beforeAction: 250,
-	afterClick: 550,
-	afterType: 700,
-	typeDelay: 70,
-	aimDwell: 140,
+	beforeAction: 160,
+	afterClick: 360,
+	afterType: 450,
+	typeDelay: 42,
+	aimDwell: 95,
 };
 
 export interface ActionOptions {
