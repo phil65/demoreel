@@ -12,8 +12,8 @@ you have not inspected.
 ## 1. Inspect the URL (and log in if needed)
 
 ```bash
-npx demoreel login http://localhost:3000                     # if auth is required -> .demoreel/auth.json
-npx demoreel inspect http://localhost:3000 --screenshot page.png [--state .demoreel/auth.json]
+npx @phil65/demoreel login http://localhost:3000                     # if auth is required -> .demoreel/auth.json
+npx @phil65/demoreel inspect http://localhost:3000 --screenshot page.png [--state .demoreel/auth.json]
 ```
 
 Read the printed ARIA snapshot (YAML accessibility tree) to pick real, stable role/name or
@@ -98,8 +98,8 @@ Verify every selector and check the end state in a second (fast mode: no sleeps,
 no output files):
 
 ```bash
-npx demoreel inspect checkout.scenario.ts --screenshot end.png
-npx demoreel run checkout.scenario.ts --dry-run
+npx @phil65/demoreel inspect checkout.scenario.ts --screenshot end.png
+npx @phil65/demoreel run checkout.scenario.ts --dry-run
 ```
 
 If a step fails, `demoreel inspect` reports the failing action index and error, and
@@ -109,11 +109,11 @@ broken selectors here before spending time recording.
 ## 4. Run
 
 ```bash
-npx demoreel run checkout.scenario.ts --out out/checkout      # record + render + sheet
-npx demoreel run checkout.scenario.ts --gif                   # also export palette-optimised GIF
-npx demoreel run checkout.scenario.ts --no-render             # fast: record only
-npx demoreel run checkout.scenario.ts --quality medium       # cheaper drafts
-npx demoreel gif out/checkout --width 960 --fps 12            # export README GIF from existing MP4
+npx @phil65/demoreel run checkout.scenario.ts --out out/checkout      # record + render + sheet
+npx @phil65/demoreel run checkout.scenario.ts --gif                   # also export palette-optimised GIF
+npx @phil65/demoreel run checkout.scenario.ts --no-render             # fast: record only
+npx @phil65/demoreel run checkout.scenario.ts --quality medium       # cheaper drafts
+npx @phil65/demoreel gif out/checkout --width 960 --fps 12            # export README GIF from existing MP4
 ```
 
 No GPU (CI, containers): software rendering is slow; draft with `--viewport 1280x720
@@ -122,14 +122,14 @@ No GPU (CI, containers): software rendering is slow; draft with `--viewport 1280
 ## 5. Inspect the contact sheet
 
 ```bash
-npx demoreel sheet out/checkout -n 16     # framesheet inspect <mp4> --marks marks.json
+npx @phil65/demoreel sheet out/checkout -n 16     # framesheet inspect <mp4> --marks marks.json
 ```
 
 Read the printed findings, then look at `out/checkout/framesheet/sheet.png` (tiles with click
 points, target boxes, zoom spans and captions drawn on, plus a timeline). Also read
 `out/checkout/timeline.json` (actions with times and boxes, `zoomRegions`, `trimRegions`).
 For dense zoomed UI (tool cards, charts, small text), also extract a full-resolution check
-frame (`npx demoreel frame out/checkout 12.5`) — contact-sheet thumbnails can
+frame (`npx @phil65/demoreel frame out/checkout 12.5`) — contact-sheet thumbnails can
 hide small error badges (`✕` vs `✓`), truncated text, or failed tool calls.
 
 What to look for:
@@ -159,9 +159,9 @@ What to look for:
 Zoom and idle changes do not need a new recording:
 
 ```bash
-npx demoreel rezoom out/checkout --max-depth 2 --hold 1200 --render
-npx demoreel rezoom out/checkout --trim-idle --idle-options '{"minMs":1500,"keepMs":700}' --render
-npx demoreel rezoom out/checkout --no-auto-zoom --render      # only explicit scene.zoom()
+npx @phil65/demoreel rezoom out/checkout --max-depth 2 --hold 1200 --render
+npx @phil65/demoreel rezoom out/checkout --trim-idle --idle-options '{"minMs":1500,"keepMs":700}' --render
+npx @phil65/demoreel rezoom out/checkout --no-auto-zoom --render      # only explicit scene.zoom()
 ```
 
 Changes to actions, captions, pacing, selectors or `look` need `demoreel run` again.

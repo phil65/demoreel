@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Prism Studio</title>
+<style>
+  :root { --bg: #0b1020; --panel: #131a2e; --line: #24304f; --text: #eef2ff; --muted: #94a3b8; --accent: #6366f1; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); display: grid; grid-template-rows: 52px 1fr; height: 100vh; overflow: hidden; }
+  header { display: flex; align-items: center; gap: 12px; padding: 0 20px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 16px; margin: 0; letter-spacing: .01em; }
+  header .badge { margin-left: auto; font-size: 12px; color: #a5b4fc; background: rgba(99,102,241,.18); padding: 4px 10px; border-radius: 99px; }
+  .workspace { display: grid; grid-template-columns: 280px 1fr; height: 100%; }
+  aside { padding: 18px; background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 16px; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0 0 8px; }
+  .presets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .presets button { background: #1c2541; color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 8px 6px; cursor: pointer; font: inherit; font-size: 13px; }
+  .presets button.active { background: var(--accent); border-color: #818cf8; font-weight: 600; }
+  label.slider-label { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+  input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; }
+  .stage { position: relative; display: flex; align-items: center; justify-content: center; background: radial-gradient(circle at 50% 45%, #172042 0%, #0b1020 75%); }
+  canvas { width: 100%; height: 100%; cursor: grab; display: block; }
+  canvas:active { cursor: grabbing; }
+  .hud { position: absolute; bottom: 14px; left: 16px; font: 12px/1.4 ui-monospace, monospace; color: var(--muted); background: rgba(11,16,32,.72); padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Prism Studio</h1>
+  <span class="badge" id="mode-badge">Neon Mesh</span>
+</header>
+<div class="workspace">
+  <aside>
+    <div>
+      <h2>Preset</h2>
+      <div class="presets">
+        <button type="button" class="active" data-preset="neon">Neon</button>
+        <button type="button" data-preset="sunset">Sunset</button>
+        <button type="button" data-preset="mint">Mint</button>
+      </div>
+    </div>
+    <div>
+      <label class="slider-label" for="scale"><span>Scale</span><span id="scale-val">1.0x</span></label>
+      <input id="scale" type="range" min="0.6" max="1.8" step="0.05" value="1.0" aria-label="Scale" />
+    </div>
+    <div>
+      <label class="slider-label" for="glow"><span>Glow</span><span id="glow-val">18</span></label>
+      <input id="glow" type="range" min="0" max="40" step="2" value="18" aria-label="Glow" />
+    </div>
+    <div>
+      <button type="button" id="reset" style="width:100%;background:#1c2541;color:#eef2ff;border:1px solid #24304f;border-radius:8px;padding:9px;cursor:pointer;font:inherit">Reset camera</button>
+    </div>
+  </aside>
+  <section class="stage">
+    <canvas id="viewport" aria-label="3D Prism viewport"></canvas>
+    <div class="hud" id="hud">yaw 28° · pitch 22° · preset neon</div>
+  </section>
+</div>
+<script>
+  const canvas = document.getElementById("viewport");
+  const ctx = canvas.getContext("2d");
+  const hud = document.getElementById("hud");
+  const modeBadge = document.getElementById("mode-badge");
+  const PALETTES = {
+    neon: { stroke: "#818cf8", fill: "rgba(99,102,241,0.18)", label: "Neon Mesh" },
+    sunset: { stroke: "#fb7185", fill: "rgba(251,113,133,0.18)", label: "Sunset Prism" },
+    mint: { stroke: "#34d399", fill: "rgba(52,211,153,0.18)", label: "Mint Wire" },
+  };
+  let preset = "neon";
+  let yaw = 0.48, pitch = 0.38, scale = 1.0, glow = 18;
+  let dragging = false, lastX = 0, lastY = 0;
+
+  function resize() {
+    canvas.width = canvas.clientWidth;
+    canvas.height = canvas.clientHeight;
+  }
+  window.addEventListener("resize", resize);
+  resize();
+
+  canvas.addEventListener("pointerdown", (e) => { dragging = true; lastX = e.clientX; lastY = e.clientY; });
+  window.addEventListener("pointerup", () => { dragging = false; });
+  window.addEventListener("pointermove", (e) => {
+    if (!dragging) return;
+    yaw += (e.clientX - lastX) * 0.01;
+    pitch = Math.max(-1.2, Math.min(1.2, pitch + (e.clientY - lastY) * 0.01));
+    lastX = e.clientX; lastY = e.clientY;
+    updateHud();
+  });
+
+  document.querySelectorAll(".presets button").forEach((b) => {
+    b.onclick = () => {
+      document.querySelectorAll(".presets button").forEach((x) => x.classList.toggle("active", x === b));
+      preset = b.dataset.preset;
+      modeBadge.textContent = PALETTES[preset].label;
+      updateHud();
+    };
+  });
+  document.getElementById("scale").oninput = (e) => {
+    scale = Number(e.target.value);
+    document.getElementById("scale-val").textContent = `${scale.toFixed(1)}x`;
+  };
+  document.getElementById("glow").oninput = (e) => {
+    glow = Number(e.target.value);
+    document.getElementById("glow-val").textContent = String(glow);
+  };
+  document.getElementById("reset").onclick = () => {
+    yaw = 0.48; pitch = 0.38; scale = 1.0; glow = 18;
+    document.getElementById("scale").value = "1.0";
+    document.getElementById("scale-val").textContent = "1.0x";
+    document.getElementById("glow").value = "18";
+    document.getElementById("glow-val").textContent = "18";
+    updateHud();
+  };
+
+  function updateHud() {
+    hud.textContent = `yaw ${Math.round((yaw * 180) / Math.PI)}° · pitch ${Math.round((pitch * 180) / Math.PI)}° · preset ${preset}`;
+  }
+
+  const VERTS = [
+    [-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],
+    [-1,-1, 1],[1,-1, 1],[1,1, 1],[-1,1, 1],
+  ];
+  const EDGES = [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]];
+
+  function draw(t) {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const pulse = 1 + Math.sin(t * 0.002) * 0.03;
+    const cx = canvas.width / 2, cy = canvas.height / 2;
+    const s = Math.min(canvas.width, canvas.height) * 0.24 * scale * pulse;
+    const cyaw = Math.cos(yaw), syaw = Math.sin(yaw);
+    const cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const proj = VERTS.map(([x, y, z]) => {
+      const rx = x * cyaw - z * syaw;
+      const rz = x * syaw + z * cyaw;
+      const ry = y * cp - rz * sp;
+      const rz2 = y * sp + rz * cp;
+      const f = 3.2 / (3.2 - rz2 * 0.55);
+      return [cx + rx * s * f, cy + ry * s * f];
+    });
+    const pal = PALETTES[preset];
+    ctx.save();
+    ctx.strokeStyle = pal.stroke;
+    ctx.lineWidth = 3;
+    ctx.shadowColor = pal.stroke;
+    ctx.shadowBlur = glow;
+    ctx.beginPath();
+    for (const [a, b] of EDGES) {
+      ctx.moveTo(proj[a][0], proj[a][1]);
+      ctx.lineTo(proj[b][0], proj[b][1]);
+    }
+    ctx.stroke();
+    ctx.fillStyle = pal.fill;
+    ctx.beginPath();
+    for (const i of [4,5,6,7]) {
+      if (i === 4) ctx.moveTo(proj[i][0], proj[i][1]);
+      else ctx.lineTo(proj[i][0], proj[i][1]);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+    requestAnimationFrame(draw);
+  }
+  requestAnimationFrame(draw);
+</script>
+</body>
+</html>

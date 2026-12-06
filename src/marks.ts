@@ -111,7 +111,7 @@ const overlapArea = (a: NormRect, b: { x: number; y: number; w: number; h: numbe
  * while it is shown (with 400 ms slack); then top, if that overlaps less.
  */
 export function placeCaptions(captions: Caption[], targets: TargetRect[], position: LookOptions["captionPosition"]): Caption[] {
-	return captions.map((c) => {
+	const placed = captions.map((c) => {
 		if (position !== "auto") return { ...c, position };
 		const active = targets.filter((t) => t.endMs >= c.startMs - 400 && t.startMs <= c.endMs + 400);
 		const cost = (p: "top" | "bottom") => {
@@ -120,8 +120,22 @@ export function placeCaptions(captions: Caption[], targets: TargetRect[], positi
 			return active.reduce((n, t) => n + overlapArea(t.rect, box), 0);
 		};
 		const bottom = cost("bottom");
-		return { ...c, position: bottom > 0 && cost("top") < bottom ? "top" : "bottom" };
+		return { ...c, position: (bottom > 0 && cost("top") < bottom ? "top" : "bottom") as "top" | "bottom" };
 	});
+	// Prevent same-slot captions from overlapping into illegible double-rendered text.
+	const sorted = [...placed].sort((a, b) => a.startMs - b.startMs);
+	for (let i = 0; i < sorted.length; i++) {
+		const cur = sorted[i];
+		for (let j = i + 1; j < sorted.length; j++) {
+			const next = sorted[j];
+			if (next.position !== cur.position) continue;
+			if (next.startMs < cur.endMs) {
+				cur.endMs = Math.max(cur.startMs, next.startMs - 40);
+			}
+			break;
+		}
+	}
+	return sorted.filter((c) => c.endMs - c.startMs >= 80);
 }
 
 const r4 = (v: number) => Math.round(v * 10000) / 10000;

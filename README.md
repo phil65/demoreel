@@ -32,7 +32,7 @@ export default defineScenario({
 ```
 
 ```bash
-npx demoreel run add-task.scenario.ts
+npx @phil65/demoreel run add-task.scenario.ts
 # out/add-task/add-task.mp4, .openscreen project, timeline.json, marks.json, contact sheet
 ```
 
@@ -43,7 +43,7 @@ npm install -D @phil65/demoreel playwright
 npx playwright install chromium      # Linux CI: npx playwright install --with-deps chromium
 # ffmpeg with libx264 on PATH (or DEMOREEL_FFMPEG=/path/to/ffmpeg):
 sudo apt install ffmpeg              # macOS: brew install ffmpeg
-npx demoreel doctor                  # checks Chromium, ffmpeg, GPU, framesheet
+npx @phil65/demoreel doctor                  # checks Chromium, ffmpeg, GPU, framesheet
 ```
 
 - Node >= 20.11 or Bun. TypeScript scenarios run natively on Bun and Node >= 22.18
@@ -188,15 +188,15 @@ Before recording, inspect a URL to see its ARIA tree (and optionally save a PNG)
 pick exact role/name or text targets without guessing:
 
 ```bash
-npx demoreel inspect https://your.app --screenshot page.png
+npx @phil65/demoreel inspect https://your.app --screenshot page.png
 ```
 
 Then validate a scenario with a fast dry run (no sleeps, no cursor animation, no ffmpeg, no
 output files):
 
 ```bash
-npx demoreel inspect demo.scenario.ts --screenshot end.png   # dry-run + end-state ARIA snapshot
-npx demoreel run demo.scenario.ts --dry-run                  # dry-run with per-action summary
+npx @phil65/demoreel inspect demo.scenario.ts --screenshot end.png   # dry-run + end-state ARIA snapshot
+npx @phil65/demoreel run demo.scenario.ts --dry-run                  # dry-run with per-action summary
 ```
 
 If a step fails, `demoreel inspect` reports which action failed and still prints the ARIA
@@ -208,9 +208,9 @@ Save a Playwright `storageState` once in a headed browser, then reuse it across 
 and recordings:
 
 ```bash
-npx demoreel login https://your.app                          # saves .demoreel/auth.json
-npx demoreel inspect https://your.app --state .demoreel/auth.json
-npx demoreel run demo.scenario.ts --state .demoreel/auth.json
+npx @phil65/demoreel login https://your.app                          # saves .demoreel/auth.json
+npx @phil65/demoreel inspect https://your.app --state .demoreel/auth.json
+npx @phil65/demoreel run demo.scenario.ts --state .demoreel/auth.json
 ```
 
 Or set `storageState: ".demoreel/auth.json"` in `defineScenario({ ... })` (resolved relative

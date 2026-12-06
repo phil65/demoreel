@@ -148,16 +148,32 @@ export function createVoiceSynthesizer(config: VoiceConfig = {}, defaultCacheDir
 
 	const cacheDir = path.resolve(config.cacheDir ?? defaultCacheDir);
 	const cached = client.withCache(cacheDir);
+	const TRANSIENT_RE = /websocket|connection reset|econnreset|etimedout|timed out|os error 104|broken pipe|429|502|503|504/i;
 
 	return {
 		async synthesize(text: string, opts: SayDeliveryOptions = {}): Promise<SynthesizedCue> {
-			const res = await cached.synthesize(text, {
+			const callOpts = {
 				voice: opts.voice ?? config.voice,
 				speed: opts.speed ?? config.speed,
 				pitch: opts.pitch ?? config.pitch,
 				volume: opts.volume ?? config.volume,
 				instructions: opts.instructions ?? config.instructions,
-			});
+			};
+			const delays = [400, 1000];
+			let lastErr: unknown;
+			let res: Awaited<ReturnType<typeof cached.synthesize>> | undefined;
+			for (let attempt = 0; attempt <= delays.length; attempt++) {
+				try {
+					res = await cached.synthesize(text, callOpts);
+					break;
+				} catch (e) {
+					lastErr = e;
+					const msg = e instanceof Error ? e.message : String(e);
+					if (attempt === delays.length || !TRANSIENT_RE.test(msg)) throw e;
+					await new Promise((r) => setTimeout(r, delays[attempt]));
+				}
+			}
+			if (!res) throw lastErr;
 			return {
 				wav: Buffer.from(res.wav),
 				durationMs: Math.round(res.durationMs),

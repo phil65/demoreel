@@ -11,9 +11,9 @@ npm run build:lib
 # Default cheap lineup (MCP mode, sequential)
 npm run eval
 
-# Pick models / mode
-npm run eval -- --models google/gemini-2.5-flash-lite,openai/gpt-4.1-mini --mode mcp
-npm run eval -- --mode cli --max-turns 14
+# Pick models / mode / task (`tasklet` or dark-mode `canvas` with drag + background music)
+npm run eval -- --models google/gemini-3.1-flash-lite,anthropic/claude-haiku-5.5 --mode mcp --task tasklet
+npm run eval -- --task canvas --mode cli --max-turns 14
 ```
 
 ## Outputs (`eval/out/<timestamp>/`, gitignored)

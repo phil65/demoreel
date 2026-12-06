@@ -31,20 +31,34 @@ const DEFAULT_MODELS = [
 	"openai/gpt-5-mini",
 ];
 
-const TASK_PROMPT = `Create a polished 15-25 second product demo video for the local web app in \`./app\` (use \`serve: "./app"\` in your scenario).
+const TASK_PROMPTS: Record<"tasklet" | "canvas", string> = {
+	tasklet: `Create a polished 15-25 second product demo video for the local web app in \`./app\` (use \`serve: "./app"\` in your scenario).
 
 Requirements:
 1. Show adding a new high-priority task, toggling a task complete, and filtering with the keyboard shortcut or filter buttons.
-2. Redact the visible workspace API key in the top-right header so it is never readable.
+2. Redact the visible workspace API key in the top-right header so it is never readable (even on frame 0).
 3. Include at least one directional arrow or highlight calling out a key UI element, plus subtle captions and a small corner watermark using \`./app/logo.svg\`.
 4. Add short, natural voiceover narration using free Edge TTS (\`scene.say\`) synced with the actions.
 5. Render the MP4 (use quality \`"medium"\` for fast iteration) and review the resulting contact sheet + voice lint to make sure there are no overlaps, clipped speech, or broken visuals. Fix any issues you spot before finishing.
 
-Your workspace root is the current directory (\`.\`), containing \`./app/index.html\` and \`./app/logo.svg\`. Save your scenario as \`demo.scenario.ts\` and render into \`./out/demo\`.`;
+Your workspace root is the current directory (\`.\`), containing \`./app/index.html\` and \`./app/logo.svg\`. Save your scenario as \`demo.scenario.ts\` and render into \`./out/demo\`.`,
+
+	canvas: `Create a polished 12-20 second dark-mode product demo video for the interactive 3D canvas app in \`./app\` (use \`serve: "./app"\` in your scenario).
+
+Requirements:
+1. Use dark mode styling (\`colorScheme: "dark"\`, deep dark wallpaper gradient) and \`clickRipple: true\`.
+2. Switch color presets (e.g. Sunset, Mint), drag the 3D viewport canvas with \`scene.drag()\` to orbit the prism, and drag/adjust the Scale or Glow slider.
+3. Add short voiceover narration using free Edge TTS (\`scene.say\`) AND layer the local background music bed \`./audio/bed.wav\` with auto-ducking (\`music: { src: "./audio/bed.wav", volume: 0.2, duck: 0.3 }\`).
+4. Note the canvas uses continuous \`requestAnimationFrame\` animation, so configure \`trimIdle\` cleanly if used.
+5. Render the MP4 (quality \`"medium"\`) and visually verify the contact sheet + voice lint before finishing.
+
+Your workspace root is the current directory (\`.\`), containing \`./app/index.html\` and \`./audio/bed.wav\`. Save your scenario as \`demo.scenario.ts\` and render into \`./out/demo\`.`,
+};
 
 interface EvalConfig {
 	models: string[];
 	mode: "mcp" | "cli";
+	task: "tasklet" | "canvas";
 	maxTurns: number;
 	outRoot: string;
 }
@@ -119,6 +133,7 @@ interface ModelReport {
 function parseCliArgs(argv: string[]): EvalConfig {
 	let models = DEFAULT_MODELS;
 	let mode: "mcp" | "cli" = "mcp";
+	let task: "tasklet" | "canvas" = "tasklet";
 	let maxTurns = 14;
 	const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
 	let outRoot = path.join(EVAL_DIR, "out", stamp);
@@ -131,13 +146,44 @@ function parseCliArgs(argv: string[]): EvalConfig {
 			const m = argv[++i];
 			if (m !== "mcp" && m !== "cli") throw new Error("--mode must be mcp or cli");
 			mode = m;
+		} else if (a === "--task" && argv[i + 1]) {
+			const t = argv[++i];
+			if (t !== "tasklet" && t !== "canvas") throw new Error("--task must be tasklet or canvas");
+			task = t;
 		} else if (a === "--max-turns" && argv[i + 1]) {
 			maxTurns = Math.max(1, Number(argv[++i]));
 		} else if (a === "--out" && argv[i + 1]) {
 			outRoot = path.resolve(argv[++i]);
 		}
 	}
-	return { models, mode, maxTurns, outRoot };
+	return { models, mode, task, maxTurns, outRoot };
+}
+
+function makeAmbientBedWav(durationSec = 4, sampleRate = 24000): Buffer {
+	const numSamples = Math.round(durationSec * sampleRate);
+	const dataSize = numSamples * 2;
+	const buf = Buffer.alloc(44 + dataSize);
+	buf.write("RIFF", 0);
+	buf.writeUInt32LE(36 + dataSize, 4);
+	buf.write("WAVE", 8);
+	buf.write("fmt ", 12);
+	buf.writeUInt32LE(16, 16);
+	buf.writeUInt16LE(1, 20);
+	buf.writeUInt16LE(1, 22);
+	buf.writeUInt32LE(sampleRate, 24);
+	buf.writeUInt32LE(sampleRate * 2, 28);
+	buf.writeUInt16LE(2, 32);
+	buf.writeUInt16LE(16, 34);
+	buf.write("data", 36);
+	buf.writeUInt32LE(dataSize, 40);
+	const freqs = [220, 277.18, 329.63, 440]; // warm A major ambient chord
+	for (let i = 0; i < numSamples; i++) {
+		const t = i / sampleRate;
+		const env = Math.min(1, t / 0.25, (durationSec - t) / 0.25);
+		const sig = freqs.reduce((acc, f) => acc + Math.sin(2 * Math.PI * f * t), 0) / freqs.length;
+		buf.writeInt16LE(Math.round(sig * env * 6000), 44 + i * 2);
+	}
+	return buf;
 }
 
 function slugify(model: string): string {
@@ -152,14 +198,22 @@ function resolveInside(root: string, rel: string): string {
 	return resolved;
 }
 
-function setupSandbox(runDir: string): string {
+function setupSandbox(runDir: string, task: "tasklet" | "canvas"): string {
 	const ws = path.join(runDir, "workspace");
 	fs.mkdirSync(ws, { recursive: true });
-	fs.cpSync(path.join(EVAL_DIR, "app"), path.join(ws, "app"), { recursive: true });
+	const srcApp = path.join(EVAL_DIR, task === "canvas" ? "canvas-app" : "app");
+	fs.cpSync(srcApp, path.join(ws, "app"), { recursive: true });
+	if (task === "canvas") {
+		fs.mkdirSync(path.join(ws, "audio"), { recursive: true });
+		fs.writeFileSync(path.join(ws, "audio", "bed.wav"), makeAmbientBedWav(4));
+	}
 	fs.writeFileSync(path.join(ws, "package.json"), JSON.stringify({ name: "demoreel-eval-ws", private: true, type: "module" }, null, 2) + "\n");
 	const scopeDir = path.join(ws, "node_modules", "@phil65");
 	fs.mkdirSync(scopeDir, { recursive: true });
 	fs.symlinkSync(REPO_ROOT, path.join(scopeDir, "demoreel"), "dir");
+	const binDir = path.join(ws, "node_modules", ".bin");
+	fs.mkdirSync(binDir, { recursive: true });
+	fs.symlinkSync(CLI_JS, path.join(binDir, "demoreel"), "file");
 	return ws;
 }
 
@@ -205,18 +259,32 @@ function buildWorkspaceTools(mode: "mcp" | "cli"): OpenRouterTool[] {
 		},
 	];
 	if (mode === "cli") {
-		tools.push({
-			type: "function",
-			function: {
-				name: "run_command",
-				description: "Run a shell command inside the workspace (use `demoreel ...` to invoke the CLI).",
-				parameters: {
-					type: "object",
-					properties: { command: { type: "string", description: "Bash command to run." } },
-					required: ["command"],
+		tools.push(
+			{
+				type: "function",
+				function: {
+					name: "run_command",
+					description: "Run a shell command inside the workspace (use `demoreel ...` to invoke the CLI).",
+					parameters: {
+						type: "object",
+						properties: { command: { type: "string", description: "Bash command to run." } },
+						required: ["command"],
+					},
 				},
 			},
-		});
+			{
+				type: "function",
+				function: {
+					name: "view_image",
+					description: "Inspect a PNG image file inside the workspace (e.g. contact sheet or frame PNG).",
+					parameters: {
+						type: "object",
+						properties: { path: { type: "string", description: "Relative path to PNG file." } },
+						required: ["path"],
+					},
+				},
+			},
+		);
 	}
 	return tools;
 }
@@ -307,7 +375,7 @@ async function runSingleModel(apiKey: string, model: string, cfg: EvalConfig): P
 	fs.mkdirSync(versionsDir, { recursive: true });
 	fs.mkdirSync(capturesDir, { recursive: true });
 
-	const ws = setupSandbox(runDir);
+	const ws = setupSandbox(runDir, cfg.task);
 	const tracePath = path.join(runDir, "trace.jsonl");
 	const appendTrace = (entry: LlmTrace | ToolTrace) => fs.appendFileSync(tracePath, JSON.stringify(entry) + "\n");
 
@@ -360,7 +428,7 @@ async function runSingleModel(apiKey: string, model: string, cfg: EvalConfig): P
 
 	const messages: ChatMessage[] = [
 		{ role: "system", content: systemPrompt },
-		{ role: "user", content: TASK_PROMPT },
+		{ role: "user", content: TASK_PROMPTS[cfg.task] },
 	];
 
 	const toolTraces: ToolTrace[] = [];
@@ -477,6 +545,12 @@ async function runSingleModel(apiKey: string, model: string, cfg: EvalConfig): P
 								outText = combined || "(ok)";
 							}
 							if (outText.length > 16_000) outText = outText.slice(-16_000);
+						} else if (name === "view_image") {
+							const p = resolveInside(ws, String(args.path ?? ""));
+							const data = fs.readFileSync(p).toString("base64");
+							imageCount = 1;
+							pendingImages.push({ label: String(args.path), dataUrl: `data:image/png;base64,${data}` });
+							outText = `loaded image ${args.path}`;
 						} else if (mcpClient && mcpToolNames.has(name)) {
 							// Long-running renders can exceed MCP's 60s default; use 5m timeout + reset on progress.
 							const res = await mcpClient.callTool(
@@ -695,7 +769,7 @@ async function main() {
 	}
 	const cfg = parseCliArgs(process.argv.slice(2));
 	fs.mkdirSync(cfg.outRoot, { recursive: true });
-	console.error(`demoreel eval (${cfg.mode} mode) -> ${cfg.outRoot}`);
+	console.error(`demoreel eval (${cfg.mode} mode, task=${cfg.task}) -> ${cfg.outRoot}`);
 	console.error(`models: ${cfg.models.join(", ")}`);
 
 	const reports: ModelReport[] = [];

@@ -248,4 +248,30 @@ describe("OpenScreen blur, arrow, image/watermark, captionAnimation, showBlur, a
 		expect(marks.regions.map((r) => r.kind)).toEqual(expect.arrayContaining(["blur", "arrow", "image"]));
 		expect(marks.regions.filter((r) => r.kind === "target")).toHaveLength(0);
 	});
+
+	it("placeCaptions prevents overlapping same-slot captions", async () => {
+		const { placeCaptions } = await import("../src/marks.ts");
+		const res = placeCaptions(
+			[
+				{ text: "First caption", startMs: 1000, endMs: 3600 },
+				{ text: "Second caption", startMs: 2200, endMs: 4800 },
+			],
+			[],
+			"bottom",
+		);
+		expect(res).toHaveLength(2);
+		expect(res[0].endMs).toBe(2160);
+		expect(res[1].startMs).toBe(2200);
+
+		// Immediately superseded caption (<80ms visible) is dropped cleanly
+		const superseded = placeCaptions(
+			[
+				{ text: "Superseded", startMs: 1000, endMs: 3000 },
+				{ text: "Winner", startMs: 1050, endMs: 3200 },
+			],
+			[],
+			"bottom",
+		);
+		expect(superseded.map((c) => c.text)).toEqual(["Winner"]);
+	});
 });

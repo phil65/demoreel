@@ -5,8 +5,8 @@ import type { Browser, BrowserContext, Page } from "playwright";
 import { type ComposeResult, compose } from "./compose.ts";
 import { checkFfmpeg, DemoreelError, launchChromium } from "./env.ts";
 import type { IdleOptions } from "./idle.ts";
-import type { LookOptions } from "./project.ts";
-import type { MusicInput } from "./music.ts";
+import { type MusicInput, normalizeMusicConfig } from "./music.ts";
+import { type LookOptions, resolveImageDataUrl } from "./project.ts";
 import { ScreencastRecorder } from "./recorder.ts";
 import type { CursorStyle } from "./render.ts";
 import { type ClickRippleOptions, type PacingOptions, Scene, type SceneClock } from "./scene.ts";
@@ -335,6 +335,21 @@ export async function dryRunScenario(input: Scenario, opts: DryRunOptions = {}):
 		});
 		try {
 			await session.scenario.run(scene, { baseUrl: session.baseUrl });
+			// Validate local asset paths (watermark, image overlays, static music) up front during dry-run.
+			const baseDir = opts.scenarioFile ? path.dirname(path.resolve(opts.scenarioFile)) : process.cwd();
+			if (session.scenario.look?.watermark?.src) {
+				resolveImageDataUrl(session.scenario.look.watermark.src, baseDir);
+			}
+			for (const img of scene.images) {
+				resolveImageDataUrl(img.src, baseDir);
+			}
+			const music = normalizeMusicConfig(session.scenario.music);
+			if (music && music.enabled !== false && music.src && !/^https?:\/\//i.test(music.src)) {
+				const resolvedMusic = path.isAbsolute(music.src) ? music.src : path.resolve(baseDir, music.src);
+				if (!fs.existsSync(resolvedMusic)) {
+					throw new DemoreelError(`music file not found: ${resolvedMusic}`);
+				}
+			}
 			const durationMs = Math.round(performance.now() - t0);
 			await opts.atEnd?.(session.page);
 			return { ok: true, actions: scene.actions, voiceCues: scene.voiceCues, durationMs };
