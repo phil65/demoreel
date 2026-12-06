@@ -31,7 +31,15 @@ jobs:
           if curl -sf "https://registry.npmjs.org/@phil65%2fdemoreel" | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8")); process.exit(d.versions[process.argv[1]] ? 0 : 1)' "$VER"; then
             echo "@phil65/demoreel@${VER} already published on npm; skipping"
           else
-            npm publish --provenance --access public
+            OUT=$(npm publish --provenance --access public 2>&1) || {
+              echo "$OUT"
+              if echo "$OUT" | grep -q "E409"; then
+                echo "@phil65/demoreel@${VER} already staged on npm; continuing to wait step"
+              else
+                exit 1
+              fi
+            }
+            echo "$OUT"
           fi
       - name: Wait for npm package propagation
         run: |
