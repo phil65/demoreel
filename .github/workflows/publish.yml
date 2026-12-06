@@ -26,3 +26,21 @@ jobs:
         run: npm test
       - name: Publish to npm (OIDC Trusted Publishing)
         run: npm publish --provenance --access public
+      - name: Wait for npm package propagation
+        run: |
+          VER=$(node -p 'require("./package.json").version')
+          for i in $(seq 1 24); do
+            if curl -sf "https://registry.npmjs.org/@phil65/demoreel/${VER}" | grep -q '"mcpName"'; then
+              echo "npm registry serving @phil65/demoreel@${VER} with mcpName"
+              exit 0
+            fi
+            echo "waiting for npm registry (${i}/24)..."
+            sleep 5
+          done
+          echo "timed out waiting for @phil65/demoreel@${VER} on npm" >&2
+          exit 1
+      - name: Publish to MCP Registry (GitHub OIDC)
+        run: |
+          curl -sSL https://github.com/modelcontextprotocol/registry/releases/download/v1.8.23/mcp-publisher_linux_amd64.tar.gz | tar -xz mcp-publisher
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish
