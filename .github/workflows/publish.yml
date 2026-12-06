@@ -12,6 +12,7 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -25,17 +26,23 @@ jobs:
       - name: Unit tests
         run: npm test
       - name: Publish to npm (OIDC Trusted Publishing)
-        run: npm publish --provenance --access public
+        run: |
+          VER=$(node -p 'require("./package.json").version')
+          if curl -sf "https://registry.npmjs.org/@phil65%2fdemoreel" | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8")); process.exit(d.versions[process.argv[1]] ? 0 : 1)' "$VER"; then
+            echo "@phil65/demoreel@${VER} already published on npm; skipping"
+          else
+            npm publish --provenance --access public
+          fi
       - name: Wait for npm package propagation
         run: |
           VER=$(node -p 'require("./package.json").version')
-          for i in $(seq 1 24); do
-            if curl -sf "https://registry.npmjs.org/@phil65/demoreel/${VER}" | grep -q '"mcpName"'; then
+          for i in $(seq 1 72); do
+            if curl -sf "https://registry.npmjs.org/@phil65%2fdemoreel" | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8")); process.exit(d.versions[process.argv[1]]?.mcpName ? 0 : 1)' "$VER"; then
               echo "npm registry serving @phil65/demoreel@${VER} with mcpName"
               exit 0
             fi
-            echo "waiting for npm registry (${i}/24)..."
-            sleep 5
+            echo "waiting for npm registry (${i}/72)..."
+            sleep 10
           done
           echo "timed out waiting for @phil65/demoreel@${VER} on npm" >&2
           exit 1
