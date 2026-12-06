@@ -27,6 +27,7 @@ export interface ScreencastOptions {
 export class ScreencastRecorder {
 	private session: CDPSession | null = null;
 	private frames: FrameInfo[] = [];
+	private lastFrameData: string | null = null;
 	private pending: Promise<unknown>[] = [];
 	private stopTs = 0;
 	private firstFrame: Promise<void>;
@@ -56,6 +57,13 @@ export class ScreencastRecorder {
 		this.session = session;
 		session.on("Page.screencastFrame", (ev) => {
 			const index = this.frames.length;
+			// Skip byte-identical repaints (e.g. idle WebGL/Three.js requestAnimationFrame loops)
+			// so encode() holds the previous frame and frameTimes reflects real visual changes.
+			if (index > 0 && ev.data === this.lastFrameData) {
+				session.send("Page.screencastFrameAck", { sessionId: ev.sessionId }).catch(() => {});
+				return;
+			}
+			this.lastFrameData = ev.data;
 			const file = path.join(this.dir, `f${String(index).padStart(6, "0")}.jpg`);
 			const ts = (ev.metadata.timestamp ?? Date.now() / 1000) * 1000;
 			this.frames.push({ file, ts });

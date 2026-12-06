@@ -12,6 +12,7 @@ export interface Box {
 	height: number;
 }
 
+/** OpenScreen zoom depth tier: 1=1.25x, 2=1.5x, 3=1.8x, 4=2.2x, 5=3x, 6=5x. */
 export type Depth = 1 | 2 | 3 | 4 | 5 | 6;
 
 /** Mirrors OpenScreen's `CursorRecordingSample` (src/native/contracts.ts). */
@@ -28,6 +29,8 @@ export interface CursorSample {
 export type ActionKind =
 	| "goto"
 	| "click"
+	| "select"
+	| "drag"
 	| "type"
 	| "hover"
 	| "scroll"

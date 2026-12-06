@@ -400,6 +400,113 @@ export class Scene {
 		}
 	}
 
+	/**
+	 * Moves to a `<select>` element and picks an option via Playwright's `selectOption`.
+	 */
+	async select(
+		target: Target,
+		value: string | { value?: string; label?: string; index?: number },
+		opts: ActionOptions = {},
+	) {
+		await this.ensureRecording();
+		await sleep(this.ms(this.pacing.beforeAction));
+		const { loc, box, kind, anchor } = await this.prepare(target);
+		const startMs = this.now();
+		await this.travel(this.aimPoint(box), box, kind);
+		const arriveMs = this.now();
+		await sleep(this.ms(this.pacing.aimDwell));
+		this.sample("click");
+		await loc.selectOption(value);
+		await sleep(this.ms(70));
+		this.sample("mouseup");
+		this.record({
+			kind: "select",
+			startMs,
+			arriveMs,
+			box,
+			zoomBox: anchor?.box,
+			zoom: applyZoomAnchor(opts.zoom ?? true, anchor),
+			point: { ...this.cursor },
+			label: opts.label ?? describeTarget(target),
+			text: typeof value === "string" ? value : (value.label ?? value.value ?? String(value.index ?? "")),
+		});
+		await sleep(this.ms(this.pacing.afterClick));
+	}
+
+	/**
+	 * Drags from a target or viewport point to another target, point, or relative offset `{ dx, dy }`.
+	 * Records continuous cursor telemetry so OpenScreen renders the cursor tracking the drag
+	 * (useful for 3D canvases, sliders, and drag-and-drop).
+	 */
+	async drag(
+		from: Target | Point,
+		to: Target | Point | { dx: number; dy: number },
+		opts: ActionOptions & { duration?: number } = {},
+	) {
+		await this.ensureRecording();
+		await sleep(this.ms(this.pacing.beforeAction));
+		let fromPoint: Point;
+		let box: Box | undefined;
+		let kind: CursorKind = "arrow";
+		let anchor: Inspected["anchor"];
+		if (isPoint(from)) {
+			fromPoint = from;
+		} else {
+			const info = await this.prepare(from);
+			box = info.box;
+			kind = info.kind;
+			anchor = info.anchor;
+			fromPoint = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+		}
+		let toPoint: Point;
+		if (typeof to === "object" && to !== null && "dx" in to && "dy" in to) {
+			toPoint = { x: fromPoint.x + to.dx, y: fromPoint.y + to.dy };
+		} else if (isPoint(to)) {
+			toPoint = to;
+		} else {
+			const info = await this.prepare(to);
+			toPoint = this.aimPoint(info.box);
+		}
+		const startMs = this.now();
+		await this.travel(fromPoint, box ?? null, kind);
+		const arriveMs = this.now();
+		await sleep(this.ms(this.pacing.aimDwell));
+		await this.page.mouse.down();
+		this.sample("click");
+		const dist = Math.hypot(toPoint.x - fromPoint.x, toPoint.y - fromPoint.y);
+		const dur = this.ms(opts.duration ?? Math.min(1200, Math.max(350, dist * 2.5)));
+		if (dur > 0) {
+			const ease = (t: number) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
+			const t0 = performance.now();
+			for (;;) {
+				const t = Math.min(1, (performance.now() - t0) / dur);
+				const k = ease(t);
+				const p = { x: fromPoint.x + (toPoint.x - fromPoint.x) * k, y: fromPoint.y + (toPoint.y - fromPoint.y) * k };
+				this.cursor = p;
+				await this.page.mouse.move(p.x, p.y);
+				this.sample("move");
+				if (t >= 1) break;
+				await sleep(16 - ((performance.now() - t0) % 16));
+			}
+		}
+		this.cursor = toPoint;
+		await this.page.mouse.move(toPoint.x, toPoint.y);
+		this.sample("move");
+		await this.page.mouse.up();
+		this.sample("mouseup");
+		this.record({
+			kind: "drag",
+			startMs,
+			arriveMs,
+			box,
+			zoomBox: anchor?.box,
+			zoom: applyZoomAnchor(opts.zoom ?? false, anchor),
+			point: fromPoint,
+			label: opts.label ?? (isPoint(from) ? undefined : describeTarget(from)),
+		});
+		await sleep(this.ms(this.pacing.afterClick));
+	}
+
 	async type(target: Target, text: string, opts: ActionOptions & { clear?: boolean } = {}) {
 		await this.ensureRecording();
 		await sleep(this.ms(this.pacing.beforeAction));

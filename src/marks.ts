@@ -9,6 +9,7 @@ import { sourceToOutputMs } from "./idle.ts";
 import { clipUnit, DEPTH_SCALES, type NormRect, type StageLayout, boxToStage, clampFocus, toStage } from "./layout.ts";
 import { captionRect, type LookOptions } from "./project.ts";
 import type { ActionRecord, Caption, SpeedRegion, TrimRegion, Viewport, ZoomRegion } from "./types.ts";
+import { normalizeDepth } from "./zoom.ts";
 
 export interface MarkPoint {
 	t: number;
@@ -127,7 +128,7 @@ export function cameraAt(regions: ZoomRegion[], t: number) {
 export function applyCamera(rect: NormRect, regions: ZoomRegion[], t: number): NormRect {
 	const cam = cameraAt(regions, t);
 	if (!cam) return rect;
-	const s = DEPTH_SCALES[cam.region.depth];
+	const s = DEPTH_SCALES[normalizeDepth(cam.region.depth)];
 	const f = clampFocus(cam.region.focus, s);
 	const scale = 1 + (s - 1) * cam.p;
 	const ox = (0.5 - f.cx * s) * cam.p;
@@ -161,8 +162,8 @@ export function buildMarks(input: MarksInput): Marks {
 		});
 	}
 	for (const a of input.actions) {
-		if (a.point && (a.kind === "click" || a.kind === "type")) {
-			const t = a.kind === "click" ? a.endMs : a.arriveMs;
+		if (a.point && (a.kind === "click" || a.kind === "select" || a.kind === "type")) {
+			const t = a.kind === "type" ? a.arriveMs : a.endMs;
 			const p = applyCamera({ ...toStage(layout, vp, a.point), w: 0, h: 0 }, zr, t);
 			if (p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1) {
 				marks.points.push({
@@ -182,7 +183,7 @@ export function buildMarks(input: MarksInput): Marks {
 		marks.regions.push({
 			start,
 			end: Math.max(start, Math.min(endS, out(z.endMs))),
-			label: `zoom ${DEPTH_SCALES[z.depth]}x (${z.source ?? "auto"})`,
+			label: `zoom ${DEPTH_SCALES[normalizeDepth(z.depth)]}x (${z.source ?? "auto"})`,
 			kind: "zoom",
 		});
 	}

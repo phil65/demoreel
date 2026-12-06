@@ -112,4 +112,19 @@ describe("framesheet marks", () => {
 		expect(zoomProgress(r, 5000)).toBe(0);
 		expect(applyCamera({ x: 0.25, y: 0.25, w: 0.5, h: 0.5 }, zoomRegions, 2000)).toEqual({ x: 0.125, y: 0.125, w: 0.75, h: 0.75 });
 	});
+
+	it("trims idle stretches despite continuous rAF frames when ignoreFrames is enabled", () => {
+		const frameTimes = Array.from({ length: 200 }, (_, i) => i * 50);
+		const input = {
+			durationMs: 10_000,
+			actions: [{ kind: "click" as const, startMs: 500, arriveMs: 800, endMs: 900 }],
+			captions: [],
+			samples: [],
+			zoomRegions: [],
+			frameTimes,
+		};
+		expect(deriveIdleRegions(input).trimRegions).toEqual([]);
+		const trimmed = deriveIdleRegions(input, { ignoreFrames: true });
+		expect(trimmed.trimRegions.length).toBeGreaterThan(0);
+	});
 });

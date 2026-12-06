@@ -149,6 +149,30 @@ describe("deriveZoomRegions", () => {
 		const [free] = deriveZoomRegions([click(2000, { x: 0, y: 0, width: 40, height: 20 })], vp, 10_000, { clampToVideo: false }, layout);
 		expect(free.focus.cx).toBeCloseTo(layout.video.x + (20 / 1920) * layout.video.w, 3);
 	});
+	it("normalizes fractional or out-of-range depths without producing NaN focus", () => {
+		const layout = stageLayout(vp, { padding: 32, aspectRatio: "16:9" });
+		const [r] = deriveZoomRegions(
+			[
+				{
+					kind: "zoom",
+					startMs: 1000,
+					arriveMs: 1000,
+					endMs: 3000,
+					box: { x: 1600, y: 120, width: 180, height: 180 },
+					// Simulate JS / untyped caller passing a float scale instead of integer tier 1..6
+					zoom: { depth: 2.2 as unknown as 2 },
+				},
+			],
+			vp,
+			6000,
+			{ maxDepth: 2.5 as unknown as 3 },
+			layout,
+		);
+		expect(r.depth).toBe(2);
+		expect(Number.isFinite(r.focus.cx)).toBe(true);
+		expect(Number.isFinite(r.focus.cy)).toBe(true);
+		expect(r.focus.cx).toBeGreaterThan(0.5);
+	});
 });
 
 describe("clampFocusToVideo", () => {

@@ -15,9 +15,11 @@ export interface IdleOptions {
 	mode: "trim" | "speed";
 	/** Playback speed for `mode: "speed"` (OpenScreen allows 0.1-16). */
 	speed: number;
+	/** Ignore raw screencast frame bursts (useful for apps with continuous rAF / WebGL / spinners). */
+	ignoreFrames?: boolean;
 }
 
-export const DEFAULT_IDLE_OPTIONS: IdleOptions = { minMs: 1200, keepMs: 600, mode: "trim", speed: 3 };
+export const DEFAULT_IDLE_OPTIONS: IdleOptions = { minMs: 1200, keepMs: 600, mode: "trim", speed: 3, ignoreFrames: false };
 
 /** OpenScreen zoom envelope (constants.ts TRANSITION_WINDOW_MS / ZOOM_IN_TRANSITION_WINDOW_MS). */
 const ZOOM_IN_BEFORE_MS = 1022;
@@ -48,7 +50,7 @@ export interface IdleInput {
 }
 
 /** Busy intervals of a recording (anything a viewer should see at normal speed). */
-export function busyIntervals(input: IdleInput): Interval[] {
+export function busyIntervals(input: IdleInput, opts: { ignoreFrames?: boolean } = {}): Interval[] {
 	const busy: Interval[] = [];
 	for (const a of input.actions) {
 		if (a.kind === "pause" || a.kind === "caption") continue;
@@ -64,17 +66,19 @@ export function busyIntervals(input: IdleInput): Interval[] {
 		const moved = Math.abs(s[i].cx - s[i - 1].cx) + Math.abs(s[i].cy - s[i - 1].cy) > 1e-4;
 		if (moved || s[i].interactionType !== "move") busy.push([s[i - 1].timeMs - 100, s[i].timeMs + 150]);
 	}
-	// >= 3 frames within 300 ms: something animates or paints.
-	const f = input.frameTimes ?? [];
-	for (let i = 2; i < f.length; i++) {
-		if (f[i] - f[i - 2] <= 300) busy.push([f[i - 2] - 100, f[i] + 200]);
+	if (!opts.ignoreFrames) {
+		// >= 3 frames within 300 ms: something animates or paints.
+		const f = input.frameTimes ?? [];
+		for (let i = 2; i < f.length; i++) {
+			if (f[i] - f[i - 2] <= 300) busy.push([f[i - 2] - 100, f[i] + 200]);
+		}
 	}
 	return mergeIntervals(busy);
 }
 
 /** Idle stretches (complement of the busy intervals) longer than `minMs`. */
-export function idleIntervals(input: IdleInput, minMs = DEFAULT_IDLE_OPTIONS.minMs): Interval[] {
-	const busy = busyIntervals(input);
+export function idleIntervals(input: IdleInput, minMs = DEFAULT_IDLE_OPTIONS.minMs, opts: { ignoreFrames?: boolean } = {}): Interval[] {
+	const busy = busyIntervals(input, opts);
 	const out: Interval[] = [];
 	let cursor = 0;
 	for (const [a, b] of busy) {
@@ -91,7 +95,7 @@ export function deriveIdleRegions(
 ): { trimRegions: TrimRegion[]; speedRegions: SpeedRegion[] } {
 	const opts = { ...DEFAULT_IDLE_OPTIONS, ...partial };
 	const half = opts.keepMs / 2;
-	const cuts = idleIntervals(input, Math.max(opts.minMs, opts.keepMs + 100))
+	const cuts = idleIntervals(input, Math.max(opts.minMs, opts.keepMs + 100), { ignoreFrames: opts.ignoreFrames })
 		// keep the final hold (zoom-out, last frame) a bit longer than other stretches
 		.map(([a, b]) => [Math.round(a + half), Math.round(b - (b >= input.durationMs ? Math.max(half, 900) : half))] as Interval)
 		.filter(([a, b]) => b - a >= 100);

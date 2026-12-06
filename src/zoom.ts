@@ -46,12 +46,18 @@ export const DEFAULT_ZOOM_OPTIONS: ZoomOptions = {
 	clampToVideo: true,
 };
 
+/** Clamps and rounds any numeric depth to a valid OpenScreen integer tier (1..6). */
+export function normalizeDepth(depth: number): Depth {
+	if (!Number.isFinite(depth)) return 2;
+	return Math.min(6, Math.max(1, Math.round(depth))) as Depth;
+}
+
 /**
  * Moves a stage-normalised focus so that the view at `depth` stays inside the recording's
  * rectangle (OpenScreen itself only keeps it inside the stage, which shows wallpaper).
  */
 export function clampFocusToVideo(focus: { cx: number; cy: number }, depth: Depth, layout: StageLayout) {
-	const half = 0.5 / DEPTH_SCALES[depth];
+	const half = 0.5 / DEPTH_SCALES[normalizeDepth(depth)];
 	const v = layout.video;
 	const c = (val: number, start: number, size: number) =>
 		size <= 2 * half ? start + size / 2 : Math.min(start + size - half, Math.max(start + half, val));
@@ -70,11 +76,11 @@ export function depthForBox(
 	hint?: ZoomHint,
 	videoFraction: { w: number; h: number } = { w: 1, h: 1 },
 ): Depth | null {
-	if (hint?.depth) return hint.depth;
+	if (hint?.depth !== undefined) return normalizeDepth(hint.depth);
 	const ctx = hint?.context ?? 1;
 	const fitW = (vp.width * opts.fillWidth) / Math.max(1, box.width * ctx * videoFraction.w);
 	const fitH = (vp.height * opts.fillHeight) / Math.max(1, box.height * ctx * videoFraction.h);
-	const maxScale = Math.min(fitW, fitH, DEPTH_SCALES[opts.maxDepth]);
+	const maxScale = Math.min(fitW, fitH, DEPTH_SCALES[normalizeDepth(opts.maxDepth)]);
 	let best: Depth | null = null;
 	for (const d of [1, 2, 3, 4, 5, 6] as Depth[]) {
 		if (DEPTH_SCALES[d] <= maxScale + 1e-6) best = d;

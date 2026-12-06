@@ -27,7 +27,7 @@ export {
 	ZOOM_ATTRIBUTE,
 	type ZoomOptions as SceneZoomOptions,
 } from "./scene.ts";
-export { DEFAULT_ZOOM_OPTIONS, DEPTH_SCALES, deriveZoomRegions, depthForBox, type ZoomOptions } from "./zoom.ts";
+export { DEFAULT_ZOOM_OPTIONS, DEPTH_SCALES, deriveZoomRegions, depthForBox, normalizeDepth, type ZoomOptions } from "./zoom.ts";
 export { DEFAULT_IDLE_OPTIONS, deriveIdleRegions, idleIntervals, type IdleOptions, sourceToOutputMs } from "./idle.ts";
 export {
 	buildCursorData,
