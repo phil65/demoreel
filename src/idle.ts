@@ -4,7 +4,7 @@
  * with OpenScreen trim regions, or speeds them up with speed regions.
  * Also maps recording times to output times through those regions.
  */
-import type { ActionRecord, Caption, CursorSample, SpeedRegion, TrimRegion, ZoomRegion } from "./types.ts";
+import type { ActionRecord, Caption, CursorSample, SpeedRegion, TrimRegion, VoiceCue, ZoomRegion } from "./types.ts";
 
 export interface IdleOptions {
 	/** Idle stretches shorter than this are left alone. */
@@ -43,6 +43,7 @@ export interface IdleInput {
 	durationMs: number;
 	actions: ActionRecord[];
 	captions: Caption[];
+	voiceCues?: VoiceCue[];
 	samples: CursorSample[];
 	zoomRegions: ZoomRegion[];
 	/** Screencast frame times; bursts of frames (animation, page load) count as activity. */
@@ -53,10 +54,11 @@ export interface IdleInput {
 export function busyIntervals(input: IdleInput, opts: { ignoreFrames?: boolean } = {}): Interval[] {
 	const busy: Interval[] = [];
 	for (const a of input.actions) {
-		if (a.kind === "pause" || a.kind === "caption") continue;
+		if (a.kind === "pause" || a.kind === "caption" || a.kind === "say") continue;
 		busy.push([a.startMs - 150, a.endMs + 250]);
 	}
 	for (const c of input.captions) busy.push([c.startMs - 200, c.endMs + 200]);
+	for (const v of input.voiceCues ?? []) busy.push([v.startMs - 150, v.endMs + 250]);
 	for (const z of input.zoomRegions) {
 		busy.push([z.startMs - ZOOM_IN_BEFORE_MS, z.startMs + ZOOM_IN_AFTER_MS]);
 		busy.push([z.endMs - 100, z.endMs + ZOOM_OUT_AFTER_MS]);

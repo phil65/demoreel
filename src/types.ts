@@ -39,7 +39,8 @@ export type ActionKind =
 	| "press"
 	| "move"
 	| "zoom"
-	| "highlight";
+	| "highlight"
+	| "say";
 
 /** One scripted step, as it actually happened during recording. */
 export interface ActionRecord {
@@ -110,6 +111,33 @@ export interface SpeedRegion {
 	speed: number;
 }
 
+export interface WordTiming {
+	text: string;
+	/** Start offset relative to the beginning of this voice cue (ms). */
+	offsetMs: number;
+	/** Word duration (ms). */
+	durationMs: number;
+	/** True when estimated proportionally rather than reported natively by the TTS engine. */
+	estimated: boolean;
+}
+
+export interface VoiceCue {
+	id: string;
+	text: string;
+	/** Recording-clock start time (ms). */
+	startMs: number;
+	/** Recording-clock end time (ms, `startMs + durationMs`). */
+	endMs: number;
+	/** Exact synthesized audio duration (ms). */
+	durationMs: number;
+	/** Relative path to the `.wav` clip inside the output directory (e.g. `voice/cue-01.wav`). */
+	audioFile: string;
+	/** Word-level timestamps relative to `startMs`. */
+	timings: WordTiming[];
+	/** Duration of the paired action callback in `scene.say(text, fn)` (ms), if any. */
+	actionDurationMs?: number;
+}
+
 export interface RecordingResult {
 	videoPath: string;
 	durationMs: number;
@@ -119,6 +147,7 @@ export interface RecordingResult {
 	samples: CursorSample[];
 	actions: ActionRecord[];
 	captions: Caption[];
+	voiceCues?: VoiceCue[];
 	/** Recording-clock times (ms) of every captured screencast frame (= a visual change). */
 	frameTimes: number[];
 	frameCount: number;

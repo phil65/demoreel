@@ -1,0 +1,220 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { deriveIdleRegions } from "../src/idle.ts";
+import { buildMarks } from "../src/marks.ts";
+import { stageLayout } from "../src/layout.ts";
+import { DEFAULT_LOOK } from "../src/project.ts";
+import { Scene } from "../src/scene.ts";
+import type { VoiceCue } from "../src/types.ts";
+import {
+	buildVoiceVtt,
+	findWordTiming,
+	formatVoiceSummary,
+	lintVoiceCues,
+	type SynthesizedCue,
+	type VoiceSynthesizer,
+} from "../src/voice.ts";
+
+function fakeSynthesizer(durationMs = 1500): VoiceSynthesizer {
+	return {
+		async synthesize(text): Promise<SynthesizedCue> {
+			const words = text.trim().split(/\s+/).filter(Boolean);
+			const step = words.length ? Math.floor(durationMs / words.length) : durationMs;
+			return {
+				wav: Buffer.from("RIFF0000WAVE"),
+				durationMs,
+				sampleRate: 24000,
+				channels: 1,
+				timings: words.map((w, i) => ({
+					text: w,
+					offsetMs: i * step,
+					durationMs: step,
+					estimated: false,
+				})),
+			};
+		},
+	};
+}
+
+describe("voice utilities", () => {
+	it("findWordTiming matches case-insensitively and ignores outer punctuation", () => {
+		const timings = [
+			{ text: "Click", offsetMs: 0, durationMs: 250, estimated: false },
+			{ text: "Bracket,", offsetMs: 300, durationMs: 400, estimated: false },
+			{ text: "then", offsetMs: 750, durationMs: 200, estimated: false },
+			{ text: "drag", offsetMs: 1000, durationMs: 300, estimated: false },
+			{ text: "radius.", offsetMs: 1350, durationMs: 350, estimated: false },
+		];
+		expect(findWordTiming(timings, "bracket")?.timing.offsetMs).toBe(300);
+		expect(findWordTiming(timings, "RADIUS")?.timing.offsetMs).toBe(1350);
+		expect(findWordTiming(timings, /drag/i)?.timing.offsetMs).toBe(1000);
+		expect(findWordTiming(timings, "missing")).toBeNull();
+	});
+
+	it("buildVoiceVtt shifts timestamps through trim regions", () => {
+		const cues: VoiceCue[] = [
+			{
+				id: "cue-01",
+				text: "Hello world",
+				startMs: 3000,
+				endMs: 4200,
+				durationMs: 1200,
+				audioFile: "voice/cue-01.wav",
+				timings: [
+					{ text: "Hello", offsetMs: 0, durationMs: 500, estimated: false },
+					{ text: "world", offsetMs: 600, durationMs: 600, estimated: false },
+				],
+			},
+		];
+		// Trim 0..2000ms shifts startMs from 3000ms -> 1000ms.
+		const vtt = buildVoiceVtt(cues, [{ id: "trim-1", startMs: 0, endMs: 2000 }]);
+		expect(vtt).toContain("WEBVTT");
+		expect(vtt).toContain("00:00:01.000 --> 00:00:02.200");
+		expect(vtt).toContain("Hello world");
+	});
+
+	it("deriveIdleRegions never cuts inside a voice cue", () => {
+		const voiceCues: VoiceCue[] = [
+			{
+				id: "cue-01",
+				text: "Narrating while holding the hero view.",
+				startMs: 500,
+				endMs: 4500,
+				durationMs: 4000,
+				audioFile: "voice/cue-01.wav",
+				timings: [],
+			},
+		];
+		const { trimRegions } = deriveIdleRegions({
+			durationMs: 9000,
+			actions: [],
+			captions: [],
+			voiceCues,
+			samples: [],
+			zoomRegions: [],
+		});
+		for (const t of trimRegions) {
+			expect(t.startMs >= 4500 || t.endMs <= 500).toBe(true);
+		}
+		expect(trimRegions.length).toBeGreaterThan(0); // still trims the silent tail 4750..9000ms
+	});
+
+	it("buildMarks emits voice regions on output timestamps", () => {
+		const vp = { width: 1280, height: 720 };
+		const layout = stageLayout(vp, DEFAULT_LOOK);
+		const marks = buildMarks({
+			viewport: vp,
+			durationMs: 5000,
+			actions: [],
+			captions: [],
+			voiceCues: [
+				{
+					id: "cue-01",
+					text: "Welcome!",
+					startMs: 1000,
+					endMs: 2500,
+					durationMs: 1500,
+					audioFile: "voice/cue-01.wav",
+					timings: [],
+				},
+			],
+			zoomRegions: [],
+			layout,
+			look: DEFAULT_LOOK,
+		});
+		const voiceMark = marks.regions.find((r) => r.kind === "voice");
+		expect(voiceMark).toMatchObject({ start: 1, end: 2.5, label: "cue-01: Welcome!", kind: "voice" });
+	});
+
+	it("lintVoiceCues catches overlaps, end-clipping, and speech/action mismatches", () => {
+		const cues: VoiceCue[] = [
+			{
+				id: "cue-01",
+				text: "First beat",
+				startMs: 0,
+				endMs: 5000,
+				durationMs: 5000,
+				audioFile: "voice/cue-01.wav",
+				timings: [],
+				actionDurationMs: 800,
+			},
+			{
+				id: "cue-02",
+				text: "Second overlapping beat",
+				startMs: 4500,
+				endMs: 7000,
+				durationMs: 2500,
+				audioFile: "voice/cue-02.wav",
+				timings: [],
+			},
+		];
+		const findings = lintVoiceCues(cues, 6500);
+		const codes = findings.map((f) => f.code);
+		expect(codes).toContain("voice-overlap");
+		expect(codes).toContain("voice-clipped-end");
+		expect(codes).toContain("voice-longer-than-action");
+		const summary = formatVoiceSummary(cues, 6500);
+		expect(summary).toContain("Voiceover: 2 cues");
+		expect(summary).toContain("voice-overlap");
+	});
+});
+
+describe("Scene.say()", () => {
+	it("records cues, writes wav files, supports callback + cue.at(), and honours captions:'burned'", async () => {
+		const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "demoreel-voice-test-"));
+		try {
+			let clockMs = 100;
+			const scene = new Scene(
+				{} as never,
+				{ width: 1280, height: 720 },
+				async () => ({ now: () => clockMs }),
+				{
+					fast: true,
+					voice: { captions: "burned" },
+					voiceSynthesizer: fakeSynthesizer(1200),
+					voiceOutDir: path.join(tmpDir, "voice"),
+				},
+			);
+
+			let callbackRan = false;
+			const h1 = await scene.say("Click Bracket now.", async (cue) => {
+				await cue.at("Bracket");
+				clockMs += 400;
+				callbackRan = true;
+			});
+			expect(callbackRan).toBe(true);
+			expect(h1.cue.id).toBe("cue-01");
+			expect(h1.cue.actionDurationMs).toBe(400);
+			expect(fs.existsSync(path.join(tmpDir, h1.cue.audioFile))).toBe(true);
+			expect(scene.captions).toHaveLength(1);
+			expect(scene.captions[0].text).toBe("Click Bracket now.");
+
+			const h2 = await scene.say("Second line.", { wait: false });
+			await h2.done();
+			expect(scene.voiceCues).toHaveLength(2);
+			expect(scene.actions.filter((a) => a.kind === "say")).toHaveLength(2);
+		} finally {
+			fs.rmSync(tmpDir, { recursive: true, force: true });
+		}
+	});
+
+	it("skips synthesis when voice.enabled is false but still runs callbacks", async () => {
+		const scene = new Scene(
+			{} as never,
+			{ width: 1280, height: 720 },
+			async () => ({ now: () => 0 }),
+			{
+				fast: true,
+				voice: { enabled: false },
+			},
+		);
+		let ran = false;
+		await scene.say("Skipped narration", async () => {
+			ran = true;
+		});
+		expect(ran).toBe(true);
+		expect(scene.voiceCues).toHaveLength(0);
+	});
+});

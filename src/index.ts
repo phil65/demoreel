@@ -22,13 +22,32 @@ export {
 	type PacingOptions,
 	type PressOptions,
 	resolveTarget,
+	type SayOptions,
 	Scene,
 	type SceneClock,
 	type Target,
 	type TargetSpec,
+	type VoiceCueHandle,
 	ZOOM_ATTRIBUTE,
 	type ZoomOptions as SceneZoomOptions,
 } from "./scene.ts";
+export {
+	buildVoiceVtt,
+	createVoiceSynthesizer,
+	DEFAULT_VOICE_GAP_MS,
+	DEFAULT_VOICE_PAD_MS,
+	findWordTiming,
+	formatDryRunVoiceSummary,
+	formatVoiceSummary,
+	lintVoiceCues,
+	muxVoiceTrack,
+	type SayDeliveryOptions,
+	type SynthesizedCue,
+	type VoiceConfig,
+	type VoiceFinding,
+	type VoiceProviderName,
+	type VoiceSynthesizer,
+} from "./voice.ts";
 export { DEFAULT_ZOOM_OPTIONS, DEPTH_SCALES, deriveZoomRegions, depthForBox, normalizeDepth, type ZoomOptions } from "./zoom.ts";
 export { DEFAULT_IDLE_OPTIONS, deriveIdleRegions, idleIntervals, type IdleOptions, sourceToOutputMs } from "./idle.ts";
 export {

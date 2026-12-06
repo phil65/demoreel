@@ -9,6 +9,8 @@ import path from "node:path";
 import { DemoreelError, type GpuMode, launchChromium, renderArgs } from "./env.ts";
 import { openscreenProjectApi, rendererDir } from "./openscreen.ts";
 import { type Handler, sendFile, serveStatic } from "./server.ts";
+import type { SpeedRegion, TrimRegion, VoiceCue } from "./types.ts";
+import { lintVoiceCues, muxVoiceTrack, type VoiceConfig } from "./voice.ts";
 
 export interface CursorStyle {
 	/** Cursor scale (OpenScreen default 3). */
@@ -49,6 +51,8 @@ export interface RenderResult {
 	renderMs: number;
 	setupMs: number;
 	totalMs: number;
+	audioMuxed?: boolean;
+	vttPath?: string;
 }
 
 function readProject(projectPath: string) {
@@ -136,17 +140,55 @@ export async function renderProject(opts: RenderOptions): Promise<RenderResult> 
 				cursor: opts.cursor,
 			},
 		);
+		const warnings = [...((result.warnings as string[]) ?? [])];
+		let bytes = result.bytes as number;
+		let audioMuxed = false;
+		let vttPath: string | undefined;
+
+		// If timeline.json next to the project has voiceCues, mux them into the MP4 (stream-copying video).
+		const projectDir = path.dirname(projectPath);
+		const timelinePath = path.join(projectDir, "timeline.json");
+		if (fs.existsSync(timelinePath)) {
+			try {
+				const tl = JSON.parse(fs.readFileSync(timelinePath, "utf8")) as {
+					outputDurationMs?: number;
+					voiceCues?: VoiceCue[];
+					trimRegions?: TrimRegion[];
+					speedRegions?: SpeedRegion[];
+					options?: { voice?: VoiceConfig };
+				};
+				if (tl.voiceCues && tl.voiceCues.length > 0) {
+					const mux = await muxVoiceTrack(outputPath, tl.voiceCues, projectDir, {
+						trims: tl.trimRegions,
+						speeds: tl.speedRegions,
+						writeVtt: tl.options?.voice?.captions !== "off",
+					});
+					audioMuxed = mux.audioMuxed;
+					vttPath = mux.vttPath;
+					if (audioMuxed && fs.existsSync(outputPath)) {
+						bytes = fs.statSync(outputPath).size;
+					}
+					const voiceFindings = lintVoiceCues(tl.voiceCues, tl.outputDurationMs ?? 0, tl.trimRegions, tl.speedRegions);
+					for (const f of voiceFindings) warnings.push(`[voice:${f.severity}] ${f.message}`);
+				}
+			} catch (e) {
+				warnings.push(`voice mux skipped: ${(e as Error).message}`);
+			}
+		}
+
 		return {
 			outputPath,
 			width: result.width as number,
 			height: result.height as number,
 			bitrate: result.bitrate as number,
-			bytes: result.bytes as number,
-			warnings: (result.warnings as string[]) ?? [],
+			bytes,
+			warnings,
 			renderMs: result.renderMs as number,
 			gpu: gl.gpu,
 			setupMs: tReady - t0,
 			totalMs: Date.now() - t0,
+			...(audioMuxed ? { audioMuxed } : {}),
+			...(vttPath ? { vttPath } : {}),
 		};
 	} catch (e) {
 		const msg = (e as Error).message ?? String(e);

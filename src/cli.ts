@@ -15,6 +15,7 @@ import { dryRunScenario, type RecordOptions, recordScenario, resolveStorageState
 import { type RenderResult, renderProject, validateProject } from "./render.ts";
 import { extractFrame, findFramesheet, reviewSheet } from "./sheet.ts";
 import type { ActionRecord } from "./types.ts";
+import { formatDryRunVoiceSummary, formatVoiceSummary, type VoiceConfig, type VoiceProviderName } from "./voice.ts";
 import type { ZoomOptions } from "./zoom.ts";
 
 const fmt = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
@@ -35,8 +36,9 @@ function progressPrinter(enabled: boolean) {
 
 function printRender(r: RenderResult) {
 	log(
-		`  rendered ${r.width}x${r.height} ${(r.bytes / 1e6).toFixed(1)} MB in ${fmt(r.renderMs)} (${r.gpu ? "GPU" : "software"}, setup ${fmt(r.setupMs)}) -> ${r.outputPath}`,
+		`  rendered ${r.width}x${r.height} ${(r.bytes / 1e6).toFixed(1)} MB in ${fmt(r.renderMs)} (${r.gpu ? "GPU" : "software"}, setup ${fmt(r.setupMs)})${r.audioMuxed ? " + audio" : ""} -> ${r.outputPath}`,
 	);
+	if (r.vttPath) log(`  subtitles: ${r.vttPath}`);
 	if (r.warnings.length) log(`  warnings: ${r.warnings.join("; ")}`);
 }
 
@@ -64,6 +66,19 @@ async function cmdRun({ positionals, flags }: ParsedArgs) {
 	if (flags.viewport) overrides.viewport = parseSize(String(flags.viewport));
 	if (flags.speed !== undefined) overrides.pacing = { ...scenario.pacing, speed: Number(flags.speed) };
 	if (flags["trim-idle"] !== undefined) overrides.trimIdle = Boolean(flags["trim-idle"]) && (scenario.trimIdle || true);
+	if (flags["voice-provider"] !== undefined || flags.voice !== undefined || flags["no-voice"]) {
+		const voice: VoiceConfig = { ...scenario.voice };
+		if (flags["voice-provider"] !== undefined) {
+			const p = String(flags["voice-provider"]);
+			if (!["edge", "openai", "elevenlabs"].includes(p)) {
+				throw new UsageError("--voice-provider must be edge, openai, or elevenlabs");
+			}
+			voice.provider = p as VoiceProviderName;
+		}
+		if (flags["no-voice"]) voice.enabled = false;
+		if (typeof flags.voice === "string") voice.voice = flags.voice;
+		overrides.voice = voice;
+	}
 	const storageState = flags.state ? String(flags.state) : undefined;
 	if (flags["dry-run"]) {
 		const res = await dryRunScenario(scenario, {
@@ -73,6 +88,9 @@ async function cmdRun({ positionals, flags }: ParsedArgs) {
 			headed: Boolean(flags.headed),
 		});
 		for (const a of res.actions) console.log(formatActionLine(a));
+		if (res.voiceCues.length) {
+			console.log(formatDryRunVoiceSummary(res.voiceCues));
+		}
 		if (!res.ok && res.error) {
 			log(`FAIL action #${res.error.actionIndex}: ${res.error.message}`);
 			process.exitCode = 1;
@@ -127,6 +145,9 @@ async function cmdRun({ positionals, flags }: ParsedArgs) {
 	});
 	log(`  contact sheet (${sheet.tool}): ${sheet.sheet}`);
 	if (sheet.summary) console.log(sheet.summary);
+	if (timeline.voiceCues?.length) {
+		console.log(formatVoiceSummary(timeline.voiceCues, timeline.outputDurationMs, timeline.trimRegions, timeline.speedRegions));
+	}
 }
 
 async function cmdRender({ positionals, flags }: ParsedArgs) {
@@ -200,6 +221,13 @@ async function cmdSheet({ positionals, flags }: ParsedArgs) {
 		log,
 	});
 	if (sheet.summary) console.log(sheet.summary);
+	const tlDir = path.dirname(target);
+	if (fs.existsSync(path.join(tlDir, "timeline.json"))) {
+		const tl = readTimeline(tlDir);
+		if (tl.voiceCues?.length) {
+			console.log(formatVoiceSummary(tl.voiceCues, tl.outputDurationMs, tl.trimRegions, tl.speedRegions));
+		}
+	}
 	log(`contact sheet (${sheet.tool}): ${sheet.sheet}`);
 	console.log(sheet.sheet);
 	if (sheet.report) console.log(sheet.report);

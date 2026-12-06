@@ -1,0 +1,428 @@
+/**
+ * Voiceover synthesis (backed by `@phil65/anyvoice`), WebVTT subtitle generation,
+ * ffmpeg AAC audio muxing, and automated audio/sync linting for agent review.
+ */
+import fs from "node:fs";
+import path from "node:path";
+import { VoiceClient } from "@phil65/anyvoice";
+import { DemoreelError, ffmpegBin, run } from "./env.ts";
+import { sourceToOutputMs } from "./idle.ts";
+import type { SpeedRegion, TrimRegion, VoiceCue, WordTiming } from "./types.ts";
+
+export type VoiceProviderName = "edge" | "openai" | "elevenlabs";
+
+export interface VoiceConfig {
+	/** TTS provider (default `"edge"` — free, no API key required). */
+	provider?: VoiceProviderName;
+	/** Provider voice ID (e.g. `"en-US-AndrewMultilingualNeural"`, `"nova"`). */
+	voice?: string;
+	/** Provider model (e.g. `"gpt-4o-mini-tts"`, `"tts-1"`, `"eleven_flash_v2_5"`). */
+	model?: string;
+	/** API key override (defaults to `OPENAI_API_KEY` / `ELEVENLABS_API_KEY`). */
+	apiKey?: string;
+	/** Custom base URL for OpenAI-compatible servers (e.g. local Kokoro/Speaches) or ElevenLabs. */
+	baseUrl?: string;
+	/** Default speech speed multiplier (`1.0` = normal). */
+	speed?: number;
+	/** Default pitch offset in Hz (`0` = neutral). */
+	pitch?: number;
+	/** Default volume multiplier (`1.0` = normal). */
+	volume?: number;
+	/** Default natural-language delivery instructions (OpenAI `gpt-4o-mini-tts`). */
+	instructions?: string;
+	/** Minimum silence gap between chained `scene.say()` cues (ms, default `250`). */
+	gapMs?: number;
+	/** Extra hold after a blocking cue finishes speaking (ms, default `220`). */
+	padMs?: number;
+	/** Subtitle mode: `"vtt"` (default sidecar `.vtt`), `"burned"` (also draw on-video caption), or `"off"`. */
+	captions?: "vtt" | "burned" | "off";
+	/** SHA-256 disk cache directory (default `.demoreel/voice-cache`). */
+	cacheDir?: string;
+	/** Set to `false` to skip TTS synthesis (e.g. `--no-voice`). */
+	enabled?: boolean;
+}
+
+export interface SayDeliveryOptions {
+	voice?: string;
+	speed?: number;
+	pitch?: number;
+	volume?: number;
+	instructions?: string;
+}
+
+export interface SynthesizedCue {
+	wav: Buffer;
+	durationMs: number;
+	sampleRate: number;
+	channels: number;
+	timings: WordTiming[];
+}
+
+/** Minimal synthesis backend interface (implemented by `@phil65/anyvoice`, mockable in tests). */
+export interface VoiceSynthesizer {
+	synthesize(text: string, opts?: SayDeliveryOptions): Promise<SynthesizedCue>;
+}
+
+export interface VoiceFinding {
+	severity: "error" | "warning";
+	code: string;
+	message: string;
+	cueId?: string;
+}
+
+export const DEFAULT_VOICE_GAP_MS = 250;
+export const DEFAULT_VOICE_PAD_MS = 220;
+
+/** Creates a cached `@phil65/anyvoice` synthesizer from a `VoiceConfig`. */
+export function createVoiceSynthesizer(config: VoiceConfig = {}, defaultCacheDir = path.resolve(".demoreel/voice-cache")): VoiceSynthesizer {
+	const provider: VoiceProviderName = config.provider ?? "edge";
+	let client: VoiceClient;
+	try {
+		if (provider === "edge") {
+			client = VoiceClient.edge(config.voice);
+		} else if (provider === "openai") {
+			client = VoiceClient.openai({
+				apiKey: config.apiKey,
+				baseUrl: config.baseUrl,
+				model: config.model,
+				voice: config.voice,
+			});
+		} else if (provider === "elevenlabs") {
+			client = VoiceClient.elevenlabs({
+				apiKey: config.apiKey,
+				baseUrl: config.baseUrl,
+				model: config.model,
+				voice: config.voice,
+			});
+		} else {
+			throw new DemoreelError(`unknown voice provider: ${String(provider)}`, "use edge, openai, or elevenlabs");
+		}
+	} catch (e) {
+		if (e instanceof DemoreelError) throw e;
+		throw new DemoreelError(
+			`failed to initialise voice provider "${provider}": ${(e as Error).message}`,
+			provider === "openai"
+				? "set OPENAI_API_KEY or switch to provider: 'edge' (free)"
+				: provider === "elevenlabs"
+					? "set ELEVENLABS_API_KEY or switch to provider: 'edge' (free)"
+					: undefined,
+		);
+	}
+
+	const cacheDir = path.resolve(config.cacheDir ?? defaultCacheDir);
+	const cached = client.withCache(cacheDir);
+
+	return {
+		async synthesize(text: string, opts: SayDeliveryOptions = {}): Promise<SynthesizedCue> {
+			const res = await cached.synthesize(text, {
+				voice: opts.voice ?? config.voice,
+				speed: opts.speed ?? config.speed,
+				pitch: opts.pitch ?? config.pitch,
+				volume: opts.volume ?? config.volume,
+				instructions: opts.instructions ?? config.instructions,
+			});
+			return {
+				wav: Buffer.from(res.wav),
+				durationMs: Math.round(res.durationMs),
+				sampleRate: res.sampleRate,
+				channels: res.channels,
+				timings: res.timings.map((t) => ({
+					text: t.text,
+					offsetMs: Math.round(t.offsetMs),
+					durationMs: Math.round(t.durationMs),
+					estimated: Boolean(t.estimated),
+				})),
+			};
+		},
+	};
+}
+
+/** Matches a word in `timings` (case-insensitive, stripping outer punctuation) starting at `fromIndex`. */
+export function findWordTiming(
+	timings: WordTiming[],
+	query: string | RegExp,
+	fromIndex = 0,
+): { timing: WordTiming; index: number } | null {
+	const norm = (s: string) => s.toLowerCase().replace(/^[^a-z0-9]+|[^a-z0-9]+$/gi, "");
+	const needle = typeof query === "string" ? norm(query) : null;
+	const searchFrom = (start: number) => {
+		for (let i = start; i < timings.length; i++) {
+			const t = timings[i];
+			const matched =
+				typeof query === "string"
+					? norm(t.text) === (needle as string) || t.text.toLowerCase().includes(needle as string)
+					: query.test(t.text);
+			if (matched) return { timing: t, index: i };
+		}
+		return null;
+	};
+	return searchFrom(fromIndex) ?? (fromIndex > 0 ? searchFrom(0) : null);
+}
+
+function formatVttTimestamp(ms: number): string {
+	const clamped = Math.max(0, Math.round(ms));
+	const h = Math.floor(clamped / 3_600_000);
+	const m = Math.floor((clamped % 3_600_000) / 60_000);
+	const s = Math.floor((clamped % 60_000) / 1000);
+	const frac = clamped % 1000;
+	const pad2 = (n: number) => String(n).padStart(2, "0");
+	const pad3 = (n: number) => String(n).padStart(3, "0");
+	return `${pad2(h)}:${pad2(m)}:${pad2(s)}.${pad3(frac)}`;
+}
+
+/** Builds a WebVTT subtitle file from voice cues, mapped onto rendered output timestamps. */
+export function buildVoiceVtt(
+	cues: VoiceCue[],
+	trims: TrimRegion[] = [],
+	speeds: SpeedRegion[] = [],
+	wordsPerCue = 8,
+): string {
+	const lines: string[] = ["WEBVTT", ""];
+	const chunkSize = Math.max(1, wordsPerCue);
+
+	for (const cue of cues) {
+		const outStart = Math.max(0, Math.round(sourceToOutputMs(cue.startMs, trims, speeds)));
+		if (cue.timings.length === 0) {
+			lines.push(`${formatVttTimestamp(outStart)} --> ${formatVttTimestamp(outStart + cue.durationMs)}`);
+			lines.push(cue.text.trim());
+			lines.push("");
+			continue;
+		}
+		for (let i = 0; i < cue.timings.length; i += chunkSize) {
+			const group = cue.timings.slice(i, i + chunkSize);
+			const first = group[0];
+			const last = group[group.length - 1];
+			const start = outStart + first.offsetMs;
+			const end = Math.max(start + 150, outStart + last.offsetMs + last.durationMs);
+			lines.push(`${formatVttTimestamp(start)} --> ${formatVttTimestamp(end)}`);
+			lines.push(group.map((w) => w.text).join(" "));
+			lines.push("");
+		}
+	}
+	return lines.join("\n");
+}
+
+/**
+ * Mixes all voice cue `.wav` files into an AAC audio track at their post-trim output timestamps
+ * and stream-copies the video (`-c:v copy`) so OpenScreen's H.264 output is never re-encoded.
+ */
+export async function muxVoiceTrack(
+	videoPath: string,
+	cues: VoiceCue[],
+	baseDir: string,
+	opts: { trims?: TrimRegion[]; speeds?: SpeedRegion[]; writeVtt?: boolean } = {},
+): Promise<{ audioMuxed: boolean; vttPath?: string }> {
+	if (cues.length === 0) return { audioMuxed: false };
+	const trims = opts.trims ?? [];
+	const speeds = opts.speeds ?? [];
+
+	const resolved = cues
+		.map((cue) => ({
+			cue,
+			wavPath: path.isAbsolute(cue.audioFile) ? cue.audioFile : path.resolve(baseDir, cue.audioFile),
+			delayMs: Math.max(0, Math.round(sourceToOutputMs(cue.startMs, trims, speeds))),
+		}))
+		.filter((entry) => fs.existsSync(entry.wavPath));
+
+	if (resolved.length === 0) return { audioMuxed: false };
+
+	const args: string[] = ["-y", "-loglevel", "error", "-i", videoPath];
+	for (const entry of resolved) args.push("-i", entry.wavPath);
+
+	const filterParts: string[] = [];
+	const labels: string[] = [];
+	for (let i = 0; i < resolved.length; i++) {
+		const idx = i + 1;
+		const delay = resolved[i].delayMs;
+		const label = `a${idx}`;
+		filterParts.push(`[${idx}:a]aresample=48000,aformat=channel_layouts=stereo,adelay=${delay}|${delay}[${label}]`);
+		labels.push(`[${label}]`);
+	}
+	if (resolved.length === 1) {
+		filterParts.push(`${labels[0]}anull[aout]`);
+	} else {
+		// normalize=0 preserves each voice clip's full loudness instead of dividing by N.
+		filterParts.push(`${labels.join("")}amix=inputs=${resolved.length}:duration=longest:dropout_transition=0:normalize=0[aout]`);
+	}
+
+	const tmpOut = videoPath.replace(/\.mp4$/i, ".voiced.tmp.mp4");
+	args.push(
+		"-filter_complex",
+		filterParts.join(";"),
+		"-map",
+		"0:v:0",
+		"-map",
+		"[aout]",
+		"-c:v",
+		"copy",
+		"-c:a",
+		"aac",
+		"-b:a",
+		"192k",
+		"-movflags",
+		"+faststart",
+		tmpOut,
+	);
+	await run(ffmpegBin(), args);
+	fs.renameSync(tmpOut, videoPath);
+
+	let vttPath: string | undefined;
+	if (opts.writeVtt !== false) {
+		vttPath = videoPath.replace(/\.mp4$/i, ".vtt");
+		fs.writeFileSync(vttPath, buildVoiceVtt(cues, trims, speeds));
+	}
+	return { audioMuxed: true, vttPath };
+}
+
+/**
+ * Automated audio/sync checks so an agent (which cannot listen to the MP4) gets deterministic
+ * feedback on overlaps, clipping, trim collisions, and speech↔action pacing mismatches.
+ */
+export function lintVoiceCues(
+	cues: VoiceCue[],
+	outputDurationMs: number,
+	trims: TrimRegion[] = [],
+	speeds: SpeedRegion[] = [],
+): VoiceFinding[] {
+	if (cues.length === 0) return [];
+	const findings: VoiceFinding[] = [];
+	const mapped = cues
+		.map((cue) => {
+			const outStart = Math.round(sourceToOutputMs(cue.startMs, trims, speeds));
+			return { cue, outStart, outEnd: outStart + cue.durationMs };
+		})
+		.sort((a, b) => a.outStart - b.outStart);
+
+	for (let i = 0; i < mapped.length; i++) {
+		const { cue, outStart, outEnd } = mapped[i];
+		if (i > 0) {
+			const prev = mapped[i - 1];
+			if (outStart < prev.outEnd - 20) {
+				findings.push({
+					severity: "error",
+					code: "voice-overlap",
+					cueId: cue.id,
+					message: `${cue.id} overlaps ${prev.cue.id} by ${prev.outEnd - outStart}ms`,
+				});
+			}
+		}
+		if (outEnd > outputDurationMs + 150) {
+			findings.push({
+				severity: "error",
+				code: "voice-clipped-end",
+				cueId: cue.id,
+				message: `${cue.id} ends at ${(outEnd / 1000).toFixed(2)}s, past video end ${(outputDurationMs / 1000).toFixed(2)}s`,
+			});
+		}
+		for (const t of trims) {
+			if (t.startMs < cue.endMs && t.endMs > cue.startMs) {
+				findings.push({
+					severity: "error",
+					code: "voice-trim-collision",
+					cueId: cue.id,
+					message: `${cue.id} intersects trim region ${t.id} (${t.startMs}-${t.endMs}ms)`,
+				});
+			}
+		}
+		for (const s of speeds) {
+			if (s.startMs < cue.endMs && s.endMs > cue.startMs) {
+				findings.push({
+					severity: "error",
+					code: "voice-speed-collision",
+					cueId: cue.id,
+					message: `${cue.id} intersects speed region ${s.id} (${s.startMs}-${s.endMs}ms)`,
+				});
+			}
+		}
+		const words = cue.text.trim().split(/\s+/).filter(Boolean).length;
+		if (words > 28) {
+			findings.push({
+				severity: "warning",
+				code: "voice-long-cue",
+				cueId: cue.id,
+				message: `${cue.id} has ${words} words (${(cue.durationMs / 1000).toFixed(1)}s) — consider splitting into two shorter beats`,
+			});
+		}
+		if (cue.actionDurationMs !== undefined) {
+			const excessSpeech = cue.durationMs - cue.actionDurationMs;
+			const excessAction = cue.actionDurationMs - cue.durationMs;
+			if (excessSpeech > 3000) {
+				findings.push({
+					severity: "warning",
+					code: "voice-longer-than-action",
+					cueId: cue.id,
+					message: `${cue.id} held static for ${(excessSpeech / 1000).toFixed(1)}s after its UI actions finished — trim the wording or add a highlight`,
+				});
+			} else if (excessAction > 3500) {
+				findings.push({
+					severity: "warning",
+					code: "action-longer-than-voice",
+					cueId: cue.id,
+					message: `${cue.id} actions ran ${(excessAction / 1000).toFixed(1)}s after narration ended — consider a follow-up beat`,
+				});
+			}
+		}
+	}
+
+	const totalSpokenMs = cues.reduce((sum, c) => sum + c.durationMs, 0);
+	if (cues.length >= 3 && outputDurationMs > 0 && totalSpokenMs / outputDurationMs > 0.9) {
+		findings.push({
+			severity: "warning",
+			code: "voice-dense",
+			message: `Narration fills ${Math.round((totalSpokenMs / outputDurationMs) * 100)}% of the video — add a short breath between sections`,
+		});
+	}
+
+	return findings;
+}
+
+/** Dry-run voice summary (reports exact synthesized durations & word counts without false wall-clock overlap checks). */
+export function formatDryRunVoiceSummary(cues: VoiceCue[]): string {
+	if (cues.length === 0) return "";
+	const totalSpokenMs = cues.reduce((s, c) => s + c.durationMs, 0);
+	const lines: string[] = [
+		`Voiceover (dry-run, cache warmed): ${cues.length} cues, ${(totalSpokenMs / 1000).toFixed(1)}s spoken`,
+	];
+	let longCues = 0;
+	for (const cue of cues) {
+		const words = cue.text.trim().split(/\s+/).filter(Boolean).length;
+		if (words > 28) longCues++;
+		lines.push(`  ${cue.id} (${(cue.durationMs / 1000).toFixed(1)}s, ${words} words): "${cue.text}"`);
+	}
+	if (longCues > 0) {
+		lines.push(`  [warning] ${longCues} cue(s) exceed 28 words — consider splitting into shorter beats`);
+	}
+	return lines.join("\n");
+}
+
+/** Human- and agent-readable summary of voice cues and sync lint findings. */
+export function formatVoiceSummary(
+	cues: VoiceCue[],
+	outputDurationMs: number,
+	trims: TrimRegion[] = [],
+	speeds: SpeedRegion[] = [],
+): string {
+	if (cues.length === 0) return "";
+	const findings = lintVoiceCues(cues, outputDurationMs, trims, speeds);
+	const totalSpokenMs = cues.reduce((s, c) => s + c.durationMs, 0);
+	const pct = outputDurationMs > 0 ? Math.round((totalSpokenMs / outputDurationMs) * 100) : 0;
+	const lines: string[] = [
+		`Voiceover: ${cues.length} cues, ${(totalSpokenMs / 1000).toFixed(1)}s spoken / ${(outputDurationMs / 1000).toFixed(1)}s video (${pct}%)`,
+	];
+	for (const cue of cues) {
+		const outStart = Math.max(0, Math.round(sourceToOutputMs(cue.startMs, trims, speeds)));
+		const act = cue.actionDurationMs !== undefined ? ` [actions ${(cue.actionDurationMs / 1000).toFixed(1)}s]` : "";
+		lines.push(
+			`  ${cue.id} ${(outStart / 1000).toFixed(1)}s–${((outStart + cue.durationMs) / 1000).toFixed(1)}s (${(cue.durationMs / 1000).toFixed(1)}s)${act}: "${cue.text}"`,
+		);
+	}
+	if (findings.length === 0) {
+		lines.push("  voice lint: 0 errors, 0 warnings");
+	} else {
+		const errs = findings.filter((f) => f.severity === "error").length;
+		const warns = findings.length - errs;
+		lines.push(`  voice lint: ${errs} error(s), ${warns} warning(s)`);
+		for (const f of findings) lines.push(`    [${f.severity}] ${f.code}: ${f.message}`);
+	}
+	return lines.join("\n");
+}

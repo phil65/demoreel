@@ -3,9 +3,20 @@
  * (cursor samples on the recording clock, action boxes) so zoom regions and the cursor overlay can
  * be derived afterwards.
  */
+import fs from "node:fs";
+import path from "node:path";
 import type { Locator, Page } from "playwright";
 import { easeAimed, makePath, mulberry32, type Point, sleep, travelDuration } from "./motion.ts";
-import type { ActionRecord, Box, Caption, CursorSample, Depth, Viewport, ZoomHint } from "./types.ts";
+import type { ActionRecord, Box, Caption, CursorSample, Depth, Viewport, VoiceCue, ZoomHint } from "./types.ts";
+import {
+	createVoiceSynthesizer,
+	DEFAULT_VOICE_GAP_MS,
+	DEFAULT_VOICE_PAD_MS,
+	findWordTiming,
+	type SayDeliveryOptions,
+	type VoiceConfig,
+	type VoiceSynthesizer,
+} from "./voice.ts";
 
 /** Minimal recording clock (satisfied by ScreencastRecorder and dry-run clocks). */
 export interface SceneClock {
@@ -184,6 +195,31 @@ export interface PressOptions {
 	duration?: number;
 }
 
+export interface SayOptions extends SayDeliveryOptions {
+	/** Wait for the cue to finish speaking before returning (default `true`; always awaited when a callback `fn` is passed). */
+	wait?: boolean;
+	/** Extra hold after speech finishes (ms, overrides `voice.padMs`, default `220`). */
+	padMs?: number;
+	/** Minimum breath gap after any previous cue finishes (ms, overrides `voice.gapMs`, default `250`). */
+	gapMs?: number;
+	/** Override caption mode for this cue (`"vtt" | "burned" | "off"`). */
+	captions?: "vtt" | "burned" | "off";
+	/** Shown in timeline.json / marks.json (default: truncated spoken text). */
+	label?: string;
+}
+
+export interface VoiceCueHandle {
+	readonly cue: VoiceCue;
+	/** Waits until this cue's speech (+ padMs) has finished. */
+	done(): Promise<void>;
+	/**
+	 * Waits until the narrator reaches `word` (case-insensitive word match, optionally shifted by
+	 * `offsetMs`, e.g. `-150` to begin moving the cursor just before the word is spoken).
+	 * Returns immediately if the clock is already past that timestamp or during dry-runs.
+	 */
+	at(word: string | RegExp, offsetMs?: number): Promise<void>;
+}
+
 interface Inspected {
 	box: Box;
 	kind: CursorKind;
@@ -211,6 +247,7 @@ export class Scene {
 	readonly samples: CursorSample[] = [];
 	readonly actions: ActionRecord[] = [];
 	readonly captions: Caption[] = [];
+	readonly voiceCues: VoiceCue[] = [];
 	private cursor: Point;
 	private cursorKind: CursorKind = "arrow";
 	private cursorBox: Box | null = null;
@@ -219,6 +256,10 @@ export class Scene {
 	private startRecording: () => Promise<SceneClock>;
 	private fast: boolean;
 	private clickRipple: Required<ClickRippleOptions> | null;
+	private voiceConfig: VoiceConfig;
+	private voiceSynthesizer: VoiceSynthesizer | null;
+	private voiceOutDir: string | null;
+	private lastVoiceEndMs = 0;
 	pacing: PacingOptions;
 	/** The underlying Playwright page, for anything the Scene API does not cover. */
 	readonly page: Page;
@@ -232,6 +273,9 @@ export class Scene {
 			seed?: number;
 			pacing?: Partial<PacingOptions>;
 			clickRipple?: boolean | ClickRippleOptions;
+			voice?: VoiceConfig;
+			voiceSynthesizer?: VoiceSynthesizer;
+			voiceOutDir?: string;
 			fast?: boolean;
 		} = {},
 	) {
@@ -242,6 +286,9 @@ export class Scene {
 		this.rand = mulberry32(opts.seed ?? 42);
 		this.pacing = { ...DEFAULT_PACING, ...opts.pacing };
 		this.cursor = { x: viewport.width * 0.62, y: viewport.height * 0.72 };
+		this.voiceConfig = opts.voice ?? {};
+		this.voiceSynthesizer = opts.voiceSynthesizer ?? null;
+		this.voiceOutDir = opts.voiceOutDir ?? null;
 		this.clickRipple = opts.clickRipple
 			? {
 					color: (typeof opts.clickRipple === "object" ? opts.clickRipple.color : undefined) ?? "rgba(96, 165, 250, 0.9)",
@@ -841,5 +888,135 @@ export class Scene {
 		const startMs = this.now();
 		this.captions.push({ text, startMs, endMs: startMs + duration });
 		if (opts.wait && !this.fast) await sleep(duration);
+	}
+
+	private getVoiceSynthesizer(): VoiceSynthesizer {
+		if (!this.voiceSynthesizer) {
+			this.voiceSynthesizer = createVoiceSynthesizer(this.voiceConfig);
+		}
+		return this.voiceSynthesizer;
+	}
+
+	/**
+	 * Speaks a voiceover line (synthesized & cached via `@phil65/anyvoice`), automatically synced
+	 * to the recording timeline and muxed into the rendered MP4 (+ `.vtt` subtitles).
+	 *
+	 * Three ways to synchronize speech and UI actions:
+	 * - Standalone beat: `await scene.say("Welcome to FormCAD.")` (holds for speech duration)
+	 * - Narrate while acting: `await scene.say("Pick Bracket.", async (cue) => { await scene.click(...); })`
+	 * - Non-blocking: `const cue = await scene.say("...", { wait: false }); ...; await cue.done();`
+	 */
+	async say(text: string): Promise<VoiceCueHandle>;
+	async say(text: string, fn: (cue: VoiceCueHandle) => Promise<void> | void): Promise<VoiceCueHandle>;
+	async say(text: string, opts: SayOptions, fn?: (cue: VoiceCueHandle) => Promise<void> | void): Promise<VoiceCueHandle>;
+	async say(
+		text: string,
+		optsOrFn?: SayOptions | ((cue: VoiceCueHandle) => Promise<void> | void),
+		maybeFn?: (cue: VoiceCueHandle) => Promise<void> | void,
+	): Promise<VoiceCueHandle> {
+		const opts: SayOptions = typeof optsOrFn === "function" ? {} : (optsOrFn ?? {});
+		const fn = typeof optsOrFn === "function" ? optsOrFn : maybeFn;
+
+		await this.ensureRecording();
+
+		if (this.voiceConfig.enabled === false) {
+			const now = this.now();
+			const cue: VoiceCue = {
+				id: `cue-${String(this.voiceCues.length + 1).padStart(2, "0")}`,
+				text,
+				startMs: Math.round(now),
+				endMs: Math.round(now),
+				durationMs: 0,
+				audioFile: "",
+				timings: [],
+			};
+			const noop: VoiceCueHandle = {
+				cue,
+				done: async () => {},
+				at: async () => {},
+			};
+			if (fn) await fn(noop);
+			return noop;
+		}
+
+		const synth = this.getVoiceSynthesizer();
+		const audio = await synth.synthesize(text, {
+			voice: opts.voice,
+			speed: opts.speed,
+			pitch: opts.pitch,
+			volume: opts.volume,
+			instructions: opts.instructions,
+		});
+
+		// Anti-overlap: wait for any previous still-speaking cue (+ breath gap) before starting.
+		const gapMs = opts.gapMs ?? this.voiceConfig.gapMs ?? DEFAULT_VOICE_GAP_MS;
+		if (!this.fast && this.lastVoiceEndMs > 0) {
+			const waitUntil = this.lastVoiceEndMs + gapMs;
+			const remaining = waitUntil - this.now();
+			if (remaining > 0) await sleep(remaining);
+		}
+
+		const startMs = this.now();
+		const endMs = startMs + audio.durationMs;
+		const id = `cue-${String(this.voiceCues.length + 1).padStart(2, "0")}`;
+		let audioFile = "";
+		if (this.voiceOutDir) {
+			fs.mkdirSync(this.voiceOutDir, { recursive: true });
+			const rel = path.join("voice", `${id}.wav`);
+			fs.writeFileSync(path.join(this.voiceOutDir, `${id}.wav`), audio.wav);
+			audioFile = rel;
+		}
+
+		const cue: VoiceCue = {
+			id,
+			text,
+			startMs: Math.round(startMs),
+			endMs: Math.round(endMs),
+			durationMs: Math.round(audio.durationMs),
+			audioFile,
+			timings: audio.timings,
+		};
+		this.voiceCues.push(cue);
+		this.lastVoiceEndMs = endMs;
+
+		const captionsMode = opts.captions ?? this.voiceConfig.captions ?? "vtt";
+		if (captionsMode === "burned") {
+			this.captions.push({ text, startMs, endMs });
+		}
+
+		const padMs = opts.padMs ?? this.voiceConfig.padMs ?? DEFAULT_VOICE_PAD_MS;
+		let wordCursor = 0;
+		const handle: VoiceCueHandle = {
+			cue,
+			done: async () => {
+				if (this.fast) return;
+				const remaining = endMs + padMs - this.now();
+				if (remaining > 0) await sleep(remaining);
+			},
+			at: async (word: string | RegExp, offsetMs = 0) => {
+				if (this.fast) return;
+				const hit = findWordTiming(cue.timings, word, wordCursor);
+				if (!hit) return;
+				wordCursor = hit.index + 1;
+				const targetMs = startMs + hit.timing.offsetMs + offsetMs;
+				const remaining = targetMs - this.now();
+				if (remaining > 0) await sleep(remaining);
+			},
+		};
+
+		const label = opts.label ?? (text.length > 52 ? `${text.slice(0, 49)}...` : text);
+		if (fn) {
+			const tAct = this.now();
+			await fn(handle);
+			cue.actionDurationMs = Math.round(this.now() - tAct);
+			await handle.done();
+			this.record({ kind: "say", startMs, arriveMs: startMs, endMs: Math.max(endMs, this.now()), text, label });
+		} else if (opts.wait !== false) {
+			await handle.done();
+			this.record({ kind: "say", startMs, arriveMs: startMs, endMs: Math.max(endMs, this.now()), text, label });
+		} else {
+			this.record({ kind: "say", startMs, arriveMs: startMs, endMs, text, label });
+		}
+		return handle;
 	}
 }

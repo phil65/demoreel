@@ -84,7 +84,8 @@ Each run writes into `out/<name>/`:
 
 | file | what |
 | --- | --- |
-| `<name>.mp4` | the rendered video |
+| `<name>.mp4` | the rendered video (with muxed AAC audio when `scene.say()` is used) |
+| `<name>.vtt` | WebVTT subtitles aligned to the rendered video (when `scene.say()` is used) |
 | `<name>.openscreen` | OpenScreen v2 project: open it in the OpenScreen app to tweak by hand, then `demoreel render` |
 | `recording.mp4` + `.cursor.json` | raw CFR recording and cursor telemetry (OpenScreen's sidecar format) |
 | `timeline.json` | what happened when: actions with target boxes, zoom / trim regions, captions, timings |
@@ -106,6 +107,7 @@ Each run writes into `out/<name>/`:
 | `press(key, { show, duration })` | keyboard shortcut (Playwright syntax); optional keycap HUD pill |
 | `pause(ms)` | wait |
 | `caption(text, { duration, wait })` | caption overlay (an OpenScreen text annotation, sharp at any zoom) |
+| `say(text, [opts], [fn])` | voiceover narration via `@phil65/anyvoice` (free Edge TTS by default, OpenAI, ElevenLabs); supports `say(text, async (cue) => { await cue.at("word"); ... })` + `.vtt` subtitles |
 | `zoom(target, { depth, duration, context, wait })` | explicit zoom (integer tier `1..6`: 1.25x..5x) overriding auto zooms |
 | `highlight(target, { duration, color, dim, badge, zoom })` | outline with optional spotlight dim backdrop and callout badge |
 
@@ -122,7 +124,36 @@ JSON, relative to the scenario file), `colorScheme`, `seed`, `pacing`
 (`speed`, `beforeAction`, `afterClick`, `typeDelay`, ...), `zoom` (see below), `look`
 (`wallpaper`, `padding`, `borderRadius`, `shadowIntensity`, `aspectRatio`,
 `captionPosition`, `showKeys`), `cursor` (`size`, `clickBounce`, `smoothing`, `motionBlur`,
-`show`), `clickRipple`, `trimIdle` (`true` or `{ minMs, keepMs, mode, speed, ignoreFrames }`).
+`show`), `clickRipple`, `trimIdle` (`true` or `{ minMs, keepMs, mode, speed, ignoreFrames }`),
+`voice` (`{ provider: "edge" | "openai" | "elevenlabs", voice, model, speed, pitch, volume, instructions, gapMs, padMs, captions: "vtt" | "burned" | "off", cacheDir }`).
+
+### Voiceover narration (`scene.say`)
+
+Add synced voiceover with zero API keys (defaults to free Microsoft Edge Neural TTS via `@phil65/anyvoice`, with SHA-256 disk caching so re-runs only synthesize edited lines):
+
+```ts
+export default defineScenario({
+	name: "checkout",
+	voice: { provider: "edge", voice: "en-US-AndrewMultilingualNeural", speed: 1.05 },
+	async run(scene) {
+		await scene.goto("http://localhost:3000/");
+		// Standalone beat: holds automatically for the exact spoken duration
+		await scene.say("Welcome — let's check out in two clicks.");
+		// Narrate while acting: holds if actions finish faster than speech, never overlaps
+		await scene.say("Pick the Pro plan and click Checkout.", async (cue) => {
+			await cue.at("Pro", -150);
+			await scene.select({ label: "Plan" }, "pro");
+			await cue.at("Checkout", -150);
+			await scene.click({ role: "button", name: "Checkout" });
+		});
+	},
+});
+```
+
+- `demoreel run --dry-run` warms the SHA-256 voice cache and reports per-cue spoken durations before recording.
+- `trimIdle` automatically keeps every voice cue intact while cutting dead silence between beats.
+- `demoreel render` / `demoreel rezoom --render` stream-copy the OpenScreen H.264 video (`-c:v copy`), mux all cues into AAC audio at post-trim timestamps, and write `<name>.vtt`.
+- Override provider or voice at run time without editing the scenario: `--voice-provider openai --voice nova` or `--no-voice`.
 
 Library: `recordScenario`, `dryRunScenario`, `resolveStorageState`, `deriveZoomRegions`,
 `deriveIdleRegions`, `buildProject`, `buildCursorData`, `buildMarks`, `renderProject`,

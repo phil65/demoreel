@@ -10,7 +10,8 @@ import { ScreencastRecorder } from "./recorder.ts";
 import type { CursorStyle } from "./render.ts";
 import { type ClickRippleOptions, type PacingOptions, Scene, type SceneClock } from "./scene.ts";
 import { type StaticServer, serveStatic } from "./server.ts";
-import type { ActionRecord, RecordingResult, Viewport } from "./types.ts";
+import type { ActionRecord, RecordingResult, Viewport, VoiceCue } from "./types.ts";
+import type { VoiceConfig } from "./voice.ts";
 import type { ZoomOptions } from "./zoom.ts";
 
 export interface ScenarioContext {
@@ -46,6 +47,8 @@ export interface Scenario {
 	clickRipple?: boolean | ClickRippleOptions;
 	/** Cut (or speed up) idle stretches with OpenScreen trim/speed regions. */
 	trimIdle?: boolean | Partial<IdleOptions>;
+	/** Voiceover TTS configuration for `scene.say()` (defaults to free Microsoft Edge TTS). */
+	voice?: VoiceConfig;
 	run(scene: Scene, ctx: ScenarioContext): Promise<void>;
 }
 
@@ -98,6 +101,7 @@ export interface DryRunOptions {
 export interface DryRunResult {
 	ok: boolean;
 	actions: ActionRecord[];
+	voiceCues: VoiceCue[];
 	durationMs: number;
 	error?: DryRunError;
 }
@@ -130,7 +134,8 @@ interface ScenarioSession {
 }
 
 function mergeScenario(input: Scenario, overrides?: Partial<Omit<Scenario, "run" | "name">>): Scenario {
-	const scenario: Scenario = { ...input, ...overrides };
+	const voice = input.voice || overrides?.voice ? { ...input.voice, ...overrides?.voice } : undefined;
+	const scenario: Scenario = { ...input, ...overrides, ...(voice ? { voice } : {}) };
 	if (!scenario.name || typeof scenario.run !== "function") {
 		throw new Error("a scenario needs a `name` and an async `run(scene, ctx)` (use defineScenario)");
 	}
@@ -207,13 +212,20 @@ export async function recordScenario(input: Scenario, opts: RecordOptions = {}):
 				await recorder.start();
 				return recorder;
 			},
-			{ seed: session.scenario.seed, pacing: session.scenario.pacing, clickRipple: session.scenario.clickRipple },
+			{
+				seed: session.scenario.seed,
+				pacing: session.scenario.pacing,
+				clickRipple: session.scenario.clickRipple,
+				voice: session.scenario.voice,
+				voiceOutDir: path.join(outDir, "voice"),
+			},
 		);
 		const tRun = Date.now();
 		await session.scenario.run(scene, { baseUrl: session.baseUrl });
-		// Hold the last frame so the final zoom-out and captions finish.
+		// Hold the last frame so the final zoom-out, captions, and voice cues finish.
 		const lastCaptionEnd = Math.max(0, ...scene.captions.map((c) => c.endMs));
-		await scene.pause(Math.max(900, lastCaptionEnd - scene.now() + 300));
+		const lastVoiceEnd = Math.max(0, ...scene.voiceCues.map((c) => c.endMs));
+		await scene.pause(Math.max(900, Math.max(lastCaptionEnd, lastVoiceEnd) - scene.now() + 300));
 		timings.scenarioMs = Date.now() - tRun;
 	} catch (e) {
 		await session.close();
@@ -245,6 +257,7 @@ export async function recordScenario(input: Scenario, opts: RecordOptions = {}):
 		frameSize: rec.frameSize,
 		actions: scene.actions,
 		captions: scene.captions,
+		voiceCues: scene.voiceCues,
 		samples: scene.samples,
 		frameTimes,
 		timings,
@@ -252,6 +265,7 @@ export async function recordScenario(input: Scenario, opts: RecordOptions = {}):
 		look: session.scenario.look,
 		trimIdle: session.scenario.trimIdle,
 		cursor: session.scenario.cursor,
+		voice: session.scenario.voice,
 	});
 	const result: RecordingResult = {
 		videoPath,
@@ -261,6 +275,7 @@ export async function recordScenario(input: Scenario, opts: RecordOptions = {}):
 		samples: scene.samples,
 		actions: scene.actions,
 		captions: scene.captions,
+		...(scene.voiceCues.length ? { voiceCues: scene.voiceCues } : {}),
 		frameTimes,
 		frameCount,
 		timings,
@@ -283,13 +298,14 @@ export async function dryRunScenario(input: Scenario, opts: DryRunOptions = {}):
 		const scene = new Scene(session.page, session.viewport, startClock, {
 			seed: session.scenario.seed,
 			pacing: session.scenario.pacing,
+			voice: session.scenario.voice,
 			fast: true,
 		});
 		try {
 			await session.scenario.run(scene, { baseUrl: session.baseUrl });
 			const durationMs = Math.round(performance.now() - t0);
 			await opts.atEnd?.(session.page);
-			return { ok: true, actions: scene.actions, durationMs };
+			return { ok: true, actions: scene.actions, voiceCues: scene.voiceCues, durationMs };
 		} catch (e) {
 			const durationMs = Math.round(performance.now() - t0);
 			const error: DryRunError = {
@@ -298,7 +314,7 @@ export async function dryRunScenario(input: Scenario, opts: DryRunOptions = {}):
 			};
 			await opts.onFailure?.(error, session.page);
 			await opts.atEnd?.(session.page);
-			return { ok: false, actions: scene.actions, durationMs, error };
+			return { ok: false, actions: scene.actions, voiceCues: scene.voiceCues, durationMs, error };
 		}
 	} finally {
 		await session.close();

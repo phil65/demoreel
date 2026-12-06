@@ -19,6 +19,7 @@ import { dryRunScenario, type RecordOptions, recordScenario, resolveStorageState
 import { renderProject, validateProject } from "./render.ts";
 import { extractFrame, findFramesheet, reviewSheet } from "./sheet.ts";
 import type { Depth } from "./types.ts";
+import { formatDryRunVoiceSummary, formatVoiceSummary, lintVoiceCues, type VoiceConfig } from "./voice.ts";
 import type { ZoomOptions } from "./zoom.ts";
 
 type ToolContent =
@@ -82,7 +83,7 @@ export function createMcpServer() {
 		{ name: "demoreel", version: readPackageVersion() },
 		{
 			instructions:
-				"demoreel records scripted Playwright product demos with smooth cursor motion, auto-zoom, captions, keycap HUDs, and OpenScreen MP4/GIF rendering. Follow the loop: inspect_page -> write scenario -> dry_run_scenario -> run_scenario -> inspect contact sheet (and inspect_frame for dense UI) -> rezoom or refine.",
+				"demoreel records scripted Playwright product demos with smooth cursor motion, auto-zoom, captions, keycap HUDs, voiceover narration (scene.say), and OpenScreen MP4/GIF rendering. Follow the loop: inspect_page -> write scenario -> dry_run_scenario (validates selectors and warms voice cache) -> run_scenario -> inspect contact sheet + voice lint (and inspect_frame for dense UI) -> rezoom or refine.",
 		},
 	);
 
@@ -198,14 +199,24 @@ export function createMcpServer() {
 				scenarioPath: z.string().describe("Path to the scenario file (*.scenario.ts/.mts/.mjs)."),
 				viewport: z.string().optional().describe("Optional WxH viewport override."),
 				state: z.string().optional().describe("Optional Playwright storageState JSON file path."),
+				voiceProvider: z.enum(["edge", "openai", "elevenlabs"]).optional().describe("Override voiceover TTS provider."),
+				voice: z.string().optional().describe("Override voiceover voice ID."),
+				noVoice: z.boolean().optional().describe("Skip TTS synthesis during dry-run."),
 			}),
 			annotations: { readOnlyHint: true, openWorldHint: true },
 		},
-		async ({ scenarioPath, viewport, state }) => {
+		async ({ scenarioPath, viewport, state, voiceProvider, voice, noVoice }) => {
 			const file = path.resolve(scenarioPath);
 			const scenario = await loadScenario(file);
 			const overrides: NonNullable<RecordOptions["overrides"]> = {};
 			if (viewport) overrides.viewport = parseSize(viewport);
+			if (voiceProvider || voice || noVoice) {
+				const vc: VoiceConfig = { ...scenario.voice };
+				if (voiceProvider) vc.provider = voiceProvider;
+				if (voice) vc.voice = voice;
+				if (noVoice) vc.enabled = false;
+				overrides.voice = vc;
+			}
 			let failureAria = "";
 			const tmpPng = path.join(os.tmpdir(), `demoreel-fail-${Date.now()}.png`);
 			try {
@@ -219,6 +230,9 @@ export function createMcpServer() {
 					},
 				});
 				const lines = res.actions.map((a, i) => `${i}: ok ${a.kind}${a.label ? ` ${a.label}` : ""}`);
+				if (res.voiceCues.length) {
+					lines.push("", formatDryRunVoiceSummary(res.voiceCues));
+				}
 				if (!res.ok && res.error) {
 					lines.push(`FAIL action #${res.error.actionIndex}: ${res.error.message}`);
 					if (failureAria) lines.push("", "ARIA at failure:", failureAria);
@@ -253,6 +267,9 @@ export function createMcpServer() {
 				frames: z.number().int().min(4).max(32).optional().default(12).describe("Number of contact-sheet tiles (default 12)."),
 				state: z.string().optional().describe("Optional Playwright storageState JSON file path."),
 				render: z.boolean().optional().default(true).describe("Render MP4 after recording (default true)."),
+				voiceProvider: z.enum(["edge", "openai", "elevenlabs"]).optional().describe("Override voiceover TTS provider."),
+				voice: z.string().optional().describe("Override voiceover voice ID."),
+				noVoice: z.boolean().optional().describe("Disable voiceover synthesis for this run."),
 			}),
 			annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
 		},
@@ -264,6 +281,13 @@ export function createMcpServer() {
 			if (args.viewport) overrides.viewport = parseSize(args.viewport);
 			if (args.speed !== undefined) overrides.pacing = { ...scenario.pacing, speed: args.speed };
 			if (args.trimIdle !== undefined) overrides.trimIdle = args.trimIdle && (scenario.trimIdle || true);
+			if (args.voiceProvider || args.voice || args.noVoice) {
+				const vc: VoiceConfig = { ...scenario.voice };
+				if (args.voiceProvider) vc.provider = args.voiceProvider;
+				if (args.voice) vc.voice = args.voice;
+				if (args.noVoice) vc.enabled = false;
+				overrides.voice = vc;
+			}
 			const outDir = path.resolve(args.outDir ?? path.join("out", scenario.name));
 
 			progress(5, `Recording "${scenario.name}"...`);
@@ -307,6 +331,22 @@ export function createMcpServer() {
 				summary.bytes = rendered.bytes;
 				summary.gpu = rendered.gpu;
 				summary.renderMs = rendered.renderMs;
+				if (rendered.audioMuxed) summary.audioMuxed = true;
+				if (rendered.vttPath) summary.vttPath = rendered.vttPath;
+				if (rec.timeline.voiceCues?.length) {
+					summary.voiceFindings = lintVoiceCues(
+						rec.timeline.voiceCues,
+						rec.timeline.outputDurationMs,
+						rec.timeline.trimRegions,
+						rec.timeline.speedRegions,
+					);
+					summary.voiceSummary = formatVoiceSummary(
+						rec.timeline.voiceCues,
+						rec.timeline.outputDurationMs,
+						rec.timeline.trimRegions,
+						rec.timeline.speedRegions,
+					);
+				}
 
 				if (args.gif) {
 					progress(92, "Exporting GIF...");

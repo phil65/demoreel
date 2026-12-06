@@ -8,7 +8,7 @@
 import { sourceToOutputMs } from "./idle.ts";
 import { clipUnit, DEPTH_SCALES, type NormRect, type StageLayout, boxToStage, clampFocus, toStage } from "./layout.ts";
 import { captionRect, type LookOptions } from "./project.ts";
-import type { ActionRecord, Caption, SpeedRegion, TrimRegion, Viewport, ZoomRegion } from "./types.ts";
+import type { ActionRecord, Caption, SpeedRegion, TrimRegion, Viewport, VoiceCue, ZoomRegion } from "./types.ts";
 import { normalizeDepth } from "./zoom.ts";
 
 export interface MarkPoint {
@@ -47,6 +47,7 @@ export interface MarksInput {
 	durationMs: number;
 	actions: ActionRecord[];
 	captions: Caption[];
+	voiceCues?: VoiceCue[];
 	zoomRegions: ZoomRegion[];
 	trimRegions?: TrimRegion[];
 	speedRegions?: SpeedRegion[];
@@ -189,6 +190,15 @@ export function buildMarks(input: MarksInput): Marks {
 	}
 	for (const s of input.speedRegions ?? []) {
 		marks.regions.push({ start: out(s.startMs), end: out(s.endMs), label: `${s.speed}x`, kind: "speed" });
+	}
+	for (const v of input.voiceCues ?? []) {
+		const start = out(v.startMs);
+		marks.regions.push({
+			start,
+			end: Math.max(start, Math.min(endS, out(v.endMs))),
+			label: `${v.id}: ${v.text}`,
+			kind: "voice",
+		});
 	}
 
 	for (const cap of input.captions) {

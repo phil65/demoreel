@@ -10,7 +10,8 @@ import { stageLayout } from "./layout.ts";
 import { buildMarks, type Marks, placeCaptions, targetRects } from "./marks.ts";
 import { buildCursorData, buildProject, DEFAULT_LOOK, type LookOptions } from "./project.ts";
 import type { CursorStyle } from "./render.ts";
-import type { ActionRecord, Caption, CursorSample, SpeedRegion, TrimRegion, Viewport, ZoomRegion } from "./types.ts";
+import type { ActionRecord, Caption, CursorSample, SpeedRegion, TrimRegion, Viewport, VoiceCue, ZoomRegion } from "./types.ts";
+import type { VoiceConfig } from "./voice.ts";
 import { deriveZoomRegions, type ZoomOptions } from "./zoom.ts";
 
 export const TIMELINE_VERSION = 1;
@@ -31,14 +32,16 @@ export interface Timeline {
 		look: Partial<LookOptions>;
 		trimIdle: Partial<IdleOptions> | false;
 		cursor?: CursorStyle;
+		voice?: Omit<VoiceConfig, "apiKey">;
 	};
 	actions: ActionRecord[];
 	zoomRegions: ZoomRegion[];
 	trimRegions: TrimRegion[];
 	speedRegions: SpeedRegion[];
 	captions: Caption[];
+	voiceCues?: VoiceCue[];
 	timings: Record<string, number>;
-	files: { recording: string; cursor: string; project: string; marks: string; video: string };
+	files: { recording: string; cursor: string; project: string; marks: string; video: string; vtt?: string };
 	/** Recording-clock times of captured frames (visual changes). */
 	frameTimes: number[];
 }
@@ -53,6 +56,7 @@ export interface ComposeInput {
 	frameSize: Viewport;
 	actions: ActionRecord[];
 	captions: Caption[];
+	voiceCues?: VoiceCue[];
 	samples: CursorSample[];
 	frameTimes: number[];
 	timings: Record<string, number>;
@@ -60,6 +64,7 @@ export interface ComposeInput {
 	look?: Partial<LookOptions>;
 	trimIdle?: Partial<IdleOptions> | boolean;
 	cursor?: CursorStyle;
+	voice?: VoiceConfig;
 }
 
 export interface ComposeResult {
@@ -80,6 +85,7 @@ export function compose(input: ComposeInput, opts: { keepProjectFrom?: string } 
 		targetRects({ actions: input.actions, viewport: input.viewport, layout, zoomRegions }),
 		look.captionPosition,
 	);
+	const voiceCues = input.voiceCues ?? [];
 	const idleOpts = input.trimIdle === true ? {} : input.trimIdle || null;
 	const { trimRegions, speedRegions } = idleOpts
 		? deriveIdleRegions(
@@ -87,6 +93,7 @@ export function compose(input: ComposeInput, opts: { keepProjectFrom?: string } 
 					durationMs: input.durationMs,
 					actions: input.actions,
 					captions: input.captions,
+					voiceCues,
 					samples: input.samples,
 					zoomRegions,
 					frameTimes: input.frameTimes,
@@ -122,6 +129,7 @@ export function compose(input: ComposeInput, opts: { keepProjectFrom?: string } 
 		durationMs: input.durationMs,
 		actions: input.actions,
 		captions,
+		voiceCues,
 		zoomRegions,
 		trimRegions,
 		speedRegions,
@@ -131,6 +139,8 @@ export function compose(input: ComposeInput, opts: { keepProjectFrom?: string } 
 	const marksPath = path.join(input.outDir, "marks.json");
 	fs.writeFileSync(marksPath, JSON.stringify(marks, null, 1));
 
+	// Never persist secret apiKey into timeline.json.
+	const safeVoice = input.voice ? (({ apiKey: _k, ...rest }) => rest)(input.voice) : undefined;
 	const timeline: Timeline = {
 		version: TIMELINE_VERSION,
 		scenario: input.name,
@@ -145,12 +155,16 @@ export function compose(input: ComposeInput, opts: { keepProjectFrom?: string } 
 			look: input.look ?? {},
 			trimIdle: idleOpts ?? false,
 			...(input.cursor ? { cursor: input.cursor } : {}),
+			...(safeVoice ? { voice: safeVoice } : {}),
 		},
 		actions: input.actions.map(roundAction),
 		zoomRegions,
 		trimRegions,
 		speedRegions,
 		captions: captions.map((c) => ({ ...c, startMs: Math.round(c.startMs), endMs: Math.round(c.endMs) })),
+		...(voiceCues.length
+			? { voiceCues: voiceCues.map((c) => ({ ...c, startMs: Math.round(c.startMs), endMs: Math.round(c.endMs) })) }
+			: {}),
 		timings: input.timings,
 		files: {
 			recording: path.basename(input.videoPath),
@@ -158,6 +172,7 @@ export function compose(input: ComposeInput, opts: { keepProjectFrom?: string } 
 			project: path.basename(projectPath),
 			marks: path.basename(marksPath),
 			video: `${input.name}.mp4`,
+			...(voiceCues.length && safeVoice?.captions !== "off" ? { vtt: `${input.name}.vtt` } : {}),
 		},
 		frameTimes: input.frameTimes,
 	};
@@ -216,6 +231,7 @@ export function rezoom(
 			frameSize: tl.frameSize,
 			actions: tl.actions,
 			captions: tl.captions,
+			voiceCues: tl.voiceCues,
 			samples,
 			frameTimes: tl.frameTimes ?? [],
 			timings: tl.timings,
@@ -223,6 +239,7 @@ export function rezoom(
 			look: { ...tl.options?.look, ...overrides.look },
 			trimIdle: trimIdle ?? false,
 			cursor,
+			voice: tl.options?.voice,
 		},
 		{ keepProjectFrom: overrides.look ? undefined : projectPath },
 	);
