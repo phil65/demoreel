@@ -57,6 +57,10 @@ export default defineScenario({
     renders crisp shortcut keycap pills (`Ctrl + K`, `Esc`) as OpenScreen annotations (also toggleable via `demoreel rezoom --show-keys`).
   - `clickRipple: true` (or `{ color, size, durationMs }`) adds an expanding translucent ring at each click.
   - `scene.highlight(target, { dim: true, badge: "..." })` adds a spotlight backdrop dim and optional callout pill.
+  - `scene.blur(target, { type: "blur" | "mosaic" })` (alias `scene.redact()`) blurs sensitive API keys, emails, or account IDs on the rendered video (defaults to staying blurred until video end).
+  - `scene.arrow(target, { direction: "down-right", color: "#ffcc00" })` draws a crisp vector arrow pointing at an element.
+  - `scene.image("./badge.png", { x, y, width, height })` and `look: { watermark: { src: "./logo.png", position: "bottom-right" } }` render image/logo overlays.
+  - `look: { captionAnimation: "fade" | "rise" | "pop" | "typewriter", showBlur: true, crop: { x, y, width, height } }` tune caption animations, blurred wallpaper backdrop, and frame crop.
   - `cursor: { size, clickBounce, smoothing, motionBlur, show }` tunes OpenScreen's rendered cursor per scenario.
 - `depth` is an **integer tier `1..6`**, not a raw zoom multiplier:
   `1 = 1.25x`, `2 = 1.5x`, `3 = 1.8x`, `4 = 2.2x`, `5 = 3x`, `6 = 5x`.

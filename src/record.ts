@@ -247,9 +247,11 @@ export async function recordScenario(input: Scenario, opts: RecordOptions = {}):
 	fs.rmSync(framesDir, { recursive: true, force: true });
 	timings.recordTotalMs = Date.now() - t0;
 
+	const baseDir = opts.scenarioFile ? path.dirname(path.resolve(opts.scenarioFile)) : process.cwd();
 	const composed = compose({
 		name: session.scenario.name,
 		outDir,
+		baseDir,
 		videoPath,
 		durationMs,
 		frameCount,
@@ -257,6 +259,9 @@ export async function recordScenario(input: Scenario, opts: RecordOptions = {}):
 		frameSize: rec.frameSize,
 		actions: scene.actions,
 		captions: scene.captions,
+		blurs: scene.blurs,
+		arrows: scene.arrows,
+		images: scene.images,
 		voiceCues: scene.voiceCues,
 		samples: scene.samples,
 		frameTimes,
@@ -275,6 +280,9 @@ export async function recordScenario(input: Scenario, opts: RecordOptions = {}):
 		samples: scene.samples,
 		actions: scene.actions,
 		captions: scene.captions,
+		...(scene.blurs.length ? { blurs: scene.blurs } : {}),
+		...(scene.arrows.length ? { arrows: scene.arrows } : {}),
+		...(scene.images.length ? { images: scene.images } : {}),
 		...(scene.voiceCues.length ? { voiceCues: scene.voiceCues } : {}),
 		frameTimes,
 		frameCount,

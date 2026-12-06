@@ -135,3 +135,66 @@ describe("keycap HUD annotations", () => {
 		expect(v.changedByNormalize).toEqual([]);
 	});
 });
+
+describe("OpenScreen blur, arrow, image/watermark, captionAnimation, showBlur, and crop", () => {
+	it("builds valid OpenScreen annotations for blur, arrow, image, watermark, captionAnimation, showBlur, and crop", async () => {
+		const tinyPng = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+		const proj = buildProject({
+			videoPath: "/tmp/x.mp4",
+			viewport: { width: 1920, height: 1080 },
+			durationMs: 8000,
+			zoomRegions: [],
+			captions: [{ text: "Animated caption", startMs: 500, endMs: 2500, animation: "rise" }],
+			blurs: [
+				{
+					startMs: 0,
+					endMs: "end",
+					box: { x: 100, y: 200, width: 320, height: 48 },
+					type: "mosaic",
+					shape: "rectangle",
+					intensity: 18,
+					blockSize: 14,
+				},
+			],
+			arrows: [
+				{
+					startMs: 1000,
+					endMs: 3200,
+					box: { x: 800, y: 400, width: 120, height: 40 },
+					direction: "down-right",
+					color: "#38bdf8",
+					strokeWidth: 5,
+				},
+			],
+			images: [
+				{
+					startMs: 2000,
+					endMs: 5000,
+					src: tinyPng,
+					x: 70,
+					y: 12,
+					width: 20,
+					height: 20,
+				},
+			],
+			look: {
+				showBlur: true,
+				captionAnimation: "fade",
+				crop: { x: 0, y: 0.05, width: 1, height: 0.95 },
+				watermark: { src: tinyPng, position: "bottom-right", width: 8, height: 6 },
+			},
+		});
+
+		expect(proj.editor.showBlur).toBe(true);
+		expect(proj.editor.cropRegion).toEqual({ x: 0, y: 0.05, width: 1, height: 0.95 });
+		// 1 blur + 1 timed image + 1 watermark + 1 arrow + 1 caption = 5 annotations
+		expect(proj.editor.annotationRegions).toHaveLength(5);
+		expect(proj.editor.annotationRegions.map((a) => a.type)).toEqual(["blur", "image", "image", "figure", "text"]);
+		const captionAnn = proj.editor.annotationRegions.find((a) => a.type === "text");
+		expect(captionAnn?.style.textAnimation).toBe("rise");
+
+		const v = await validateProject(proj);
+		expect(v.valid).toBe(true);
+		expect(v.changedByNormalize).toEqual([]);
+	});
+});

@@ -106,10 +106,13 @@ Each run writes into `out/<name>/`:
 | `scroll(target \| { by: px })` | smooth scroll (the page's or the target's scroll container) |
 | `press(key, { show, duration })` | keyboard shortcut (Playwright syntax); optional keycap HUD pill |
 | `pause(ms)` | wait |
-| `caption(text, { duration, wait })` | caption overlay (an OpenScreen text annotation, sharp at any zoom) |
+| `caption(text, { duration, wait, animation })` | caption overlay (an OpenScreen text annotation, sharp at any zoom; optional `fade` / `rise` / `pop` / `typewriter` animation) |
 | `say(text, [opts], [fn])` | voiceover narration via `@phil65/anyvoice` (free Edge TTS by default, OpenAI, ElevenLabs, Gemini, Cartesia, Deepgram); supports `say(text, async (cue) => { await cue.at("word"); ... })` + `.vtt` subtitles |
 | `zoom(target, { depth, duration, context, wait })` | explicit zoom (integer tier `1..6`: 1.25x..5x) overriding auto zooms |
 | `highlight(target, { duration, color, dim, badge, zoom })` | outline with optional spotlight dim backdrop and callout badge |
+| `blur(target, { type, shape, intensity, duration })` | blur or pixelate (`type: "mosaic"`) sensitive UI elements (alias `redact()`; defaults to blurring until video end) |
+| `arrow(target, { direction, color, duration })` | draw a crisp OpenScreen vector arrow pointing at an element |
+| `image(src, { x, y, width, height, duration })` | overlay a local PNG/JPG/SVG/WebP image or `data:image/...` URL on the rendered canvas |
 
 `target` is a structured accessibility-first spec (`{ role, name?, exact?, nth? }`,
 `{ label, exact?, nth? }`, `{ placeholder, exact?, nth? }`, `{ text, exact?, nth? }`,
@@ -122,8 +125,8 @@ Scenario options: `viewport`, `cssZoom` (crisper text: lay out at a smaller size
 up), `serve` (static dir served at `ctx.baseUrl`), `storageState` (Playwright storageState
 JSON, relative to the scenario file), `colorScheme`, `seed`, `pacing`
 (`speed`, `beforeAction`, `afterClick`, `typeDelay`, ...), `zoom` (see below), `look`
-(`wallpaper`, `padding`, `borderRadius`, `shadowIntensity`, `aspectRatio`,
-`captionPosition`, `showKeys`), `cursor` (`size`, `clickBounce`, `smoothing`, `motionBlur`,
+(`wallpaper`, `padding`, `borderRadius`, `shadowIntensity`, `showBlur`, `crop`, `aspectRatio`,
+`captionPosition`, `captionFontSize`, `captionAnimation`, `showKeys`, `watermark`), `cursor` (`size`, `clickBounce`, `smoothing`, `motionBlur`,
 `show`), `clickRipple`, `trimIdle` (`true` or `{ minMs, keepMs, mode, speed, ignoreFrames }`),
 `voice` (`{ provider: "edge" | "openai" | "elevenlabs" | "gemini" | "cartesia" | "deepgram", voice, model, language, speed, pitch, volume, instructions, gapMs, padMs, captions: "vtt" | "burned" | "off", cacheDir }`).
 

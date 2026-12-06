@@ -7,7 +7,21 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Locator, Page } from "playwright";
 import { easeAimed, makePath, mulberry32, type Point, sleep, travelDuration } from "./motion.ts";
-import type { ActionRecord, Box, Caption, CursorSample, Depth, Viewport, VoiceCue, ZoomHint } from "./types.ts";
+import type {
+	ActionRecord,
+	ArrowAnnotation,
+	ArrowDirection,
+	BlurAnnotation,
+	Box,
+	Caption,
+	CaptionAnimation,
+	CursorSample,
+	Depth,
+	ImageAnnotation,
+	Viewport,
+	VoiceCue,
+	ZoomHint,
+} from "./types.ts";
 import {
 	createVoiceSynthesizer,
 	DEFAULT_VOICE_GAP_MS,
@@ -187,6 +201,58 @@ export interface HighlightOptions {
 	label?: string;
 }
 
+export interface BlurOptions {
+	/** How long the blur stays active (ms, or `"end"` to blur until the end of the video; default `"end"`). */
+	duration?: number | "end";
+	/** `"blur"` (Gaussian, default) or `"mosaic"` (pixelated blocks). */
+	type?: "blur" | "mosaic";
+	/** `"rectangle"` (default) or `"oval"`. */
+	shape?: "rectangle" | "oval";
+	/** Blur tint (`"black"` default, or `"white"`). */
+	color?: "black" | "white";
+	/** Blur intensity (`2..40`, default `14`). */
+	intensity?: number;
+	/** Mosaic block size (`4..48`, default `12`, used when `type: "mosaic"`). */
+	blockSize?: number;
+	/** Extra px padding around a DOM target box (default `4`). */
+	padding?: number;
+	/** Block until `duration` elapses (ignored when `duration === "end"`, default `false`). */
+	wait?: boolean;
+	label?: string;
+}
+
+export interface ArrowOptions {
+	/** Direction the arrow points (default `"down-right"`). */
+	direction?: ArrowDirection;
+	/** Stroke colour (default `"#ffcc00"`). */
+	color?: string;
+	/** Stroke thickness in px (default `4`). */
+	strokeWidth?: number;
+	/** Arrow box size in percent of canvas width/height (default `9`). */
+	size?: number;
+	/** How long the arrow stays visible (ms, default `2200`). */
+	duration?: number;
+	/** Block until the arrow disappears (default `false`). */
+	wait?: boolean;
+	label?: string;
+}
+
+export interface ImageOptions {
+	/** Stage-percent left coordinate (`0..100`, default `68`). */
+	x?: number;
+	/** Stage-percent top coordinate (`0..100`, default `10`). */
+	y?: number;
+	/** Stage-percent width (`1..100`, default `26`). */
+	width?: number;
+	/** Stage-percent height (`1..100`, default `26`). */
+	height?: number;
+	/** Duration in ms, or `"end"` to remain until the end of the recording (default `2600`). */
+	duration?: number | "end";
+	/** Block until `duration` elapses (default `false`). */
+	wait?: boolean;
+	label?: string;
+}
+
 export interface PressOptions {
 	label?: string;
 	/** Show a keycap HUD overlay for this key press (overrides `look.showKeys`). */
@@ -247,6 +313,9 @@ export class Scene {
 	readonly samples: CursorSample[] = [];
 	readonly actions: ActionRecord[] = [];
 	readonly captions: Caption[] = [];
+	readonly blurs: BlurAnnotation[] = [];
+	readonly arrows: ArrowAnnotation[] = [];
+	readonly images: ImageAnnotation[] = [];
 	readonly voiceCues: VoiceCue[] = [];
 	private cursor: Point;
 	private cursorKind: CursorKind = "arrow";
@@ -882,12 +951,162 @@ export class Scene {
 	 * Shows a caption (rendered by OpenScreen as a text annotation, so it stays sharp and
 	 * unaffected by zoom). Non-blocking unless `wait` is set.
 	 */
-	async caption(text: string, opts: { duration?: number; wait?: boolean } = {}) {
+	async caption(text: string, opts: { duration?: number; wait?: boolean; animation?: CaptionAnimation } = {}) {
 		await this.ensureRecording();
 		const duration = this.ms(opts.duration ?? 2600);
 		const startMs = this.now();
-		this.captions.push({ text, startMs, endMs: startMs + duration });
+		this.captions.push({
+			text,
+			startMs,
+			endMs: startMs + duration,
+			...(opts.animation ? { animation: opts.animation } : {}),
+		});
 		if (opts.wait && !this.fast) await sleep(duration);
+	}
+
+	/**
+	 * Blurs or pixelates (`type: "mosaic"`) a DOM element or stage-percent rect (`{ x, y, width, height }`)
+	 * using OpenScreen's native blur annotation — ideal for redacting API keys, emails, or account IDs.
+	 * Defaults to staying blurred until the end of the recording (`duration: "end"`).
+	 */
+	async blur(target: Target | { x: number; y: number; width: number; height: number }, opts: BlurOptions = {}) {
+		await this.ensureRecording();
+		const startMs = this.now();
+		const dur = opts.duration ?? "end";
+		const endMs = dur === "end" ? "end" : startMs + this.ms(dur);
+		const isStageRect =
+			typeof target === "object" &&
+			target !== null &&
+			!isLocator(target) &&
+			"x" in target &&
+			"y" in target &&
+			"width" in target &&
+			"height" in target;
+		let box: Box | undefined;
+		let rect: { x: number; y: number; width: number; height: number } | undefined;
+		let label = opts.label;
+		if (isStageRect) {
+			rect = target as { x: number; y: number; width: number; height: number };
+			label ??= "blur rect";
+		} else {
+			const inspected = await this.inspect(this.locate(target as Target), target as Target);
+			box = inspected.box;
+			label ??= describeTarget(target as Target);
+		}
+		this.blurs.push({
+			startMs,
+			endMs,
+			...(box ? { box } : {}),
+			...(rect ? { rect } : {}),
+			padding: opts.padding,
+			type: opts.type,
+			shape: opts.shape,
+			color: opts.color,
+			intensity: opts.intensity,
+			blockSize: opts.blockSize,
+			label,
+		});
+		this.record({
+			kind: "blur",
+			startMs,
+			arriveMs: startMs,
+			endMs: typeof endMs === "number" ? endMs : startMs,
+			...(box ? { box } : {}),
+			zoom: false,
+			label,
+		});
+		if (opts.wait && typeof endMs === "number" && !this.fast) {
+			await sleep(Math.max(0, endMs - this.now()));
+		}
+	}
+
+	/** Readable alias for `scene.blur(target, opts)` (redacting sensitive UI elements). */
+	async redact(target: Target | { x: number; y: number; width: number; height: number }, opts: BlurOptions = {}) {
+		return this.blur(target, opts);
+	}
+
+	/**
+	 * Draws a crisp OpenScreen vector arrow pointing at a DOM element (or inside a stage-percent rect).
+	 * Non-blocking unless `wait` is set.
+	 */
+	async arrow(target: Target | { x: number; y: number; width: number; height: number }, opts: ArrowOptions = {}) {
+		await this.ensureRecording();
+		const startMs = this.now();
+		const duration = this.ms(opts.duration ?? 2200);
+		const endMs = startMs + duration;
+		const isStageRect =
+			typeof target === "object" &&
+			target !== null &&
+			!isLocator(target) &&
+			"x" in target &&
+			"y" in target &&
+			"width" in target &&
+			"height" in target;
+		let box: Box | undefined;
+		let rect: { x: number; y: number; width: number; height: number } | undefined;
+		let label = opts.label;
+		if (isStageRect) {
+			rect = target as { x: number; y: number; width: number; height: number };
+			label ??= "arrow";
+		} else {
+			const inspected = await this.prepare(target as Target);
+			box = inspected.box;
+			label ??= describeTarget(target as Target);
+		}
+		this.arrows.push({
+			startMs,
+			endMs,
+			...(box ? { box } : {}),
+			...(rect ? { rect } : {}),
+			direction: opts.direction ?? "down-right",
+			color: opts.color,
+			strokeWidth: opts.strokeWidth,
+			size: opts.size,
+			label,
+		});
+		this.record({
+			kind: "arrow",
+			startMs,
+			arriveMs: startMs,
+			endMs,
+			...(box ? { box } : {}),
+			zoom: false,
+			label,
+		});
+		if (opts.wait && !this.fast) await sleep(duration);
+	}
+
+	/**
+	 * Overlays an image/logo (local PNG/JPG/SVG/WebP path or `data:image/...` URL) on the rendered
+	 * canvas at stage-percent coordinates (`0..100`). Non-blocking unless `wait` is set.
+	 */
+	async image(src: string, opts: ImageOptions = {}) {
+		await this.ensureRecording();
+		const startMs = this.now();
+		const dur = opts.duration ?? 2600;
+		const endMs = dur === "end" ? "end" : startMs + this.ms(dur);
+		const label = opts.label ?? (src.startsWith("data:") ? "image" : path.basename(src));
+		this.images.push({
+			startMs,
+			endMs,
+			src,
+			x: opts.x ?? 68,
+			y: opts.y ?? 10,
+			width: opts.width ?? 26,
+			height: opts.height ?? 26,
+			label,
+		});
+		this.record({
+			kind: "image",
+			startMs,
+			arriveMs: startMs,
+			endMs: typeof endMs === "number" ? endMs : startMs,
+			zoom: false,
+			label,
+		});
+		if (opts.wait && typeof endMs === "number" && !this.fast) {
+			await sleep(Math.max(0, endMs - this.now()));
+		}
 	}
 
 	private getVoiceSynthesizer(): VoiceSynthesizer {

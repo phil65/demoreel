@@ -10,7 +10,19 @@ import { stageLayout } from "./layout.ts";
 import { buildMarks, type Marks, placeCaptions, targetRects } from "./marks.ts";
 import { buildCursorData, buildProject, DEFAULT_LOOK, type LookOptions } from "./project.ts";
 import type { CursorStyle } from "./render.ts";
-import type { ActionRecord, Caption, CursorSample, SpeedRegion, TrimRegion, Viewport, VoiceCue, ZoomRegion } from "./types.ts";
+import type {
+	ActionRecord,
+	ArrowAnnotation,
+	BlurAnnotation,
+	Caption,
+	CursorSample,
+	ImageAnnotation,
+	SpeedRegion,
+	TrimRegion,
+	Viewport,
+	VoiceCue,
+	ZoomRegion,
+} from "./types.ts";
 import type { VoiceConfig } from "./voice.ts";
 import { deriveZoomRegions, type ZoomOptions } from "./zoom.ts";
 
@@ -39,6 +51,9 @@ export interface Timeline {
 	trimRegions: TrimRegion[];
 	speedRegions: SpeedRegion[];
 	captions: Caption[];
+	blurs?: BlurAnnotation[];
+	arrows?: ArrowAnnotation[];
+	images?: ImageAnnotation[];
 	voiceCues?: VoiceCue[];
 	timings: Record<string, number>;
 	files: { recording: string; cursor: string; project: string; marks: string; video: string; vtt?: string };
@@ -49,6 +64,8 @@ export interface Timeline {
 export interface ComposeInput {
 	name: string;
 	outDir: string;
+	/** Base directory for resolving relative image/watermark paths (scenario file directory). */
+	baseDir?: string;
 	videoPath: string;
 	durationMs: number;
 	frameCount: number;
@@ -56,6 +73,9 @@ export interface ComposeInput {
 	frameSize: Viewport;
 	actions: ActionRecord[];
 	captions: Caption[];
+	blurs?: BlurAnnotation[];
+	arrows?: ArrowAnnotation[];
+	images?: ImageAnnotation[];
 	voiceCues?: VoiceCue[];
 	samples: CursorSample[];
 	frameTimes: number[];
@@ -103,14 +123,36 @@ export function compose(input: ComposeInput, opts: { keepProjectFrom?: string } 
 		: { trimRegions: [], speedRegions: [] };
 
 	const projectPath = path.join(input.outDir, `${input.name}.openscreen`);
+	const resolvedImages = (input.images ?? []).map((img) => ({
+		...img,
+		src: img.src.startsWith("data:") || path.isAbsolute(img.src) ? img.src : path.resolve(input.baseDir ?? process.cwd(), img.src),
+	}));
+	const resolvedLook = look.watermark
+		? {
+				...look,
+				watermark: {
+					...look.watermark,
+					src:
+						look.watermark.src.startsWith("data:") || path.isAbsolute(look.watermark.src)
+							? look.watermark.src
+							: path.resolve(input.baseDir ?? process.cwd(), look.watermark.src),
+				},
+			}
+		: look;
 	let project = buildProject({
 		videoPath: input.videoPath,
 		zoomRegions,
 		captions,
+		blurs: input.blurs,
+		arrows: input.arrows,
+		images: resolvedImages,
 		actions: input.actions,
 		trimRegions,
 		speedRegions,
-		look,
+		look: resolvedLook,
+		viewport: input.viewport,
+		durationMs: input.durationMs,
+		baseDir: input.baseDir,
 	});
 	if (opts.keepProjectFrom && fs.existsSync(opts.keepProjectFrom)) {
 		// rezoom: keep edits made in OpenScreen, replace only the derived regions.
@@ -152,7 +194,12 @@ export function compose(input: ComposeInput, opts: { keepProjectFrom?: string } 
 		frameSize: input.frameSize,
 		options: {
 			zoom: input.zoom ?? {},
-			look: input.look ?? {},
+			look: input.look
+				? {
+						...input.look,
+						...(resolvedLook.watermark ? { watermark: resolvedLook.watermark } : {}),
+					}
+				: {},
 			trimIdle: idleOpts ?? false,
 			...(input.cursor ? { cursor: input.cursor } : {}),
 			...(safeVoice ? { voice: safeVoice } : {}),
@@ -162,6 +209,9 @@ export function compose(input: ComposeInput, opts: { keepProjectFrom?: string } 
 		trimRegions,
 		speedRegions,
 		captions: captions.map((c) => ({ ...c, startMs: Math.round(c.startMs), endMs: Math.round(c.endMs) })),
+		...(input.blurs?.length ? { blurs: input.blurs } : {}),
+		...(input.arrows?.length ? { arrows: input.arrows } : {}),
+		...(resolvedImages.length ? { images: resolvedImages } : {}),
 		...(voiceCues.length
 			? { voiceCues: voiceCues.map((c) => ({ ...c, startMs: Math.round(c.startMs), endMs: Math.round(c.endMs) })) }
 			: {}),
@@ -231,6 +281,9 @@ export function rezoom(
 			frameSize: tl.frameSize,
 			actions: tl.actions,
 			captions: tl.captions,
+			blurs: tl.blurs,
+			arrows: tl.arrows,
+			images: tl.images,
 			voiceCues: tl.voiceCues,
 			samples,
 			frameTimes: tl.frameTimes ?? [],

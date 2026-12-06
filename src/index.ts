@@ -15,10 +15,13 @@ export {
 export {
 	type ActionOptions,
 	applyZoomAnchor,
+	type ArrowOptions,
+	type BlurOptions,
 	type ClickRippleOptions,
 	DEFAULT_PACING,
 	describeTarget,
 	type HighlightOptions,
+	type ImageOptions,
 	type PacingOptions,
 	type PressOptions,
 	resolveTarget,
@@ -52,12 +55,15 @@ export {
 export { DEFAULT_ZOOM_OPTIONS, DEPTH_SCALES, deriveZoomRegions, depthForBox, normalizeDepth, type ZoomOptions } from "./zoom.ts";
 export { DEFAULT_IDLE_OPTIONS, deriveIdleRegions, idleIntervals, type IdleOptions, sourceToOutputMs } from "./idle.ts";
 export {
+	arrowAnnotations,
+	blurAnnotations,
 	buildCursorData,
 	buildProject,
 	type BuildProjectOptions,
 	captionAnnotations,
 	DEFAULT_LOOK,
 	formatKeycap,
+	imageAnnotations,
 	keycapAnnotations,
 	type KeyHudOptions,
 	type KeyHudPosition,
@@ -65,6 +71,9 @@ export {
 	type LookOptions,
 	normalizeSamples,
 	type OpenScreenProject,
+	resolveImageDataUrl,
+	type WatermarkOptions,
+	type WatermarkPosition,
 	writeProject,
 } from "./project.ts";
 export { exportGif, type GifOptions, type GifResult } from "./gif.ts";

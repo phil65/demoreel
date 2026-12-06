@@ -40,6 +40,9 @@ export type ActionKind =
 	| "move"
 	| "zoom"
 	| "highlight"
+	| "blur"
+	| "arrow"
+	| "image"
 	| "say";
 
 /** One scripted step, as it actually happened during recording. */
@@ -94,6 +97,77 @@ export interface Caption {
 	endMs: number;
 	/** Resolved placement (set by demoreel when the look's captionPosition is "auto"). */
 	position?: "top" | "bottom";
+	/** Per-caption text animation override (defaults to `look.captionAnimation`). */
+	animation?: CaptionAnimation;
+}
+
+export type CaptionAnimation = "none" | "fade" | "rise" | "pop" | "slide-left" | "typewriter" | "pulse";
+
+export type ArrowDirection =
+	| "up"
+	| "down"
+	| "left"
+	| "right"
+	| "up-right"
+	| "up-left"
+	| "down-right"
+	| "down-left";
+
+export interface CropRegion {
+	/** Normalized left offset (0..1). */
+	x: number;
+	/** Normalized top offset (0..1). */
+	y: number;
+	/** Normalized width (0..1). */
+	width: number;
+	/** Normalized height (0..1). */
+	height: number;
+}
+
+export interface BlurAnnotation {
+	startMs: number;
+	/** End time in ms, or `"end"` to stay blurred until the end of the recording. */
+	endMs: number | "end";
+	/** Target DOM element box in viewport CSS px (mapped through stage padding + camera). */
+	box?: Box;
+	/** Explicit stage-percent rect (`0..100`) if not targeting a DOM element. */
+	rect?: { x: number; y: number; width: number; height: number };
+	padding?: number;
+	type?: "blur" | "mosaic";
+	shape?: "rectangle" | "oval";
+	color?: "black" | "white";
+	intensity?: number;
+	blockSize?: number;
+	label?: string;
+}
+
+export interface ArrowAnnotation {
+	startMs: number;
+	endMs: number;
+	/** Target DOM element box in viewport CSS px to point at. */
+	box?: Box;
+	/** Explicit stage-percent rect (`0..100`) if not targeting a DOM element. */
+	rect?: { x: number; y: number; width: number; height: number };
+	direction: ArrowDirection;
+	color?: string;
+	strokeWidth?: number;
+	/** Arrow box size in percent of canvas width/height (default `9`). */
+	size?: number;
+	label?: string;
+}
+
+export interface ImageAnnotation {
+	startMs: number;
+	endMs: number | "end";
+	/** Data URL (`data:image/...`) or local file path (resolved & embedded when building the project). */
+	src: string;
+	/** Stage-percent position (`0..100`). */
+	x: number;
+	y: number;
+	/** Stage-percent size (`1..100`). */
+	width: number;
+	height: number;
+	label?: string;
 }
 
 /** OpenScreen trim region: the range is cut from the output. */
@@ -147,6 +221,9 @@ export interface RecordingResult {
 	samples: CursorSample[];
 	actions: ActionRecord[];
 	captions: Caption[];
+	blurs?: BlurAnnotation[];
+	arrows?: ArrowAnnotation[];
+	images?: ImageAnnotation[];
 	voiceCues?: VoiceCue[];
 	/** Recording-clock times (ms) of every captured screencast frame (= a visual change). */
 	frameTimes: number[];

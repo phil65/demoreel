@@ -54,7 +54,7 @@ export interface IdleInput {
 export function busyIntervals(input: IdleInput, opts: { ignoreFrames?: boolean } = {}): Interval[] {
 	const busy: Interval[] = [];
 	for (const a of input.actions) {
-		if (a.kind === "pause" || a.kind === "caption" || a.kind === "say") continue;
+		if (a.kind === "pause" || a.kind === "caption" || a.kind === "say" || a.kind === "blur") continue;
 		busy.push([a.startMs - 150, a.endMs + 250]);
 	}
 	for (const c of input.captions) busy.push([c.startMs - 200, c.endMs + 200]);
