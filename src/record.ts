@@ -7,7 +7,8 @@ import { checkFfmpeg, DemoreelError, launchChromium } from "./env.ts";
 import type { IdleOptions } from "./idle.ts";
 import type { LookOptions } from "./project.ts";
 import { ScreencastRecorder } from "./recorder.ts";
-import { type PacingOptions, Scene, type SceneClock } from "./scene.ts";
+import type { CursorStyle } from "./render.ts";
+import { type ClickRippleOptions, type PacingOptions, Scene, type SceneClock } from "./scene.ts";
 import { type StaticServer, serveStatic } from "./server.ts";
 import type { ActionRecord, RecordingResult, Viewport } from "./types.ts";
 import type { ZoomOptions } from "./zoom.ts";
@@ -39,6 +40,10 @@ export interface Scenario {
 	pacing?: Partial<PacingOptions>;
 	zoom?: Partial<ZoomOptions>;
 	look?: Partial<LookOptions>;
+	/** Optional OpenScreen cursor styling (size, clickBounce, smoothing, motionBlur, show). */
+	cursor?: CursorStyle;
+	/** Draw an expanding translucent ring at each click (default false). */
+	clickRipple?: boolean | ClickRippleOptions;
 	/** Cut (or speed up) idle stretches with OpenScreen trim/speed regions. */
 	trimIdle?: boolean | Partial<IdleOptions>;
 	run(scene: Scene, ctx: ScenarioContext): Promise<void>;
@@ -202,7 +207,7 @@ export async function recordScenario(input: Scenario, opts: RecordOptions = {}):
 				await recorder.start();
 				return recorder;
 			},
-			{ seed: session.scenario.seed, pacing: session.scenario.pacing },
+			{ seed: session.scenario.seed, pacing: session.scenario.pacing, clickRipple: session.scenario.clickRipple },
 		);
 		const tRun = Date.now();
 		await session.scenario.run(scene, { baseUrl: session.baseUrl });
@@ -246,6 +251,7 @@ export async function recordScenario(input: Scenario, opts: RecordOptions = {}):
 		zoom: session.scenario.zoom,
 		look: session.scenario.look,
 		trimIdle: session.scenario.trimIdle,
+		cursor: session.scenario.cursor,
 	});
 	const result: RecordingResult = {
 		videoPath,

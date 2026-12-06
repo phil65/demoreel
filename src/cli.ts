@@ -7,6 +7,7 @@ import type { Page } from "playwright";
 import { COMMANDS, gpuMode, helpText, parseArgs, parseJsonFlag, parseSize, type ParsedArgs, UsageError } from "./args.ts";
 import { readTimeline, rezoom } from "./compose.ts";
 import { checkFfmpeg, DemoreelError, detectGpu, launchChromium } from "./env.ts";
+import { exportGif } from "./gif.ts";
 import { initProject } from "./init.ts";
 import { loadScenario } from "./load.ts";
 import { PACKAGE_ROOT } from "./openscreen.ts";
@@ -106,11 +107,16 @@ async function cmdRun({ positionals, flags }: ParsedArgs) {
 	const r = await renderProject({
 		projectPath: rec.projectPath,
 		outputPath: mp4,
+		cursor: scenario.cursor,
 		...renderFlags(flags),
 		log,
 		onProgress: progressPrinter(true),
 	});
 	printRender(r);
+	if (flags.gif) {
+		const g = await exportGif(mp4);
+		log(`  gif:      ${g.outputPath} (${(g.bytes / 1e6).toFixed(1)} MB, ${g.width}px @ ${g.fps}fps)`);
+	}
 	if (flags.sheet === false) return;
 	const sheet = await reviewSheet(mp4, {
 		outDir: out,
@@ -146,14 +152,21 @@ async function cmdRezoom({ positionals, flags }: ParsedArgs) {
 	const idle = parseJsonFlag("idle-options", flags["idle-options"]);
 	const trimIdle =
 		flags["trim-idle"] === false ? false : flags["trim-idle"] || Object.keys(idle).length ? { ...idle } : undefined;
-	const res = rezoom(dir, { zoom, trimIdle });
+	const look = flags["show-keys"] !== undefined ? { showKeys: Boolean(flags["show-keys"]) } : undefined;
+	const res = rezoom(dir, { zoom, trimIdle, look });
 	const t = res.timeline;
 	log(
 		`rezoomed ${t.scenario}: ${t.zoomRegions.length} zoom regions, ${t.trimRegions.length} trims, ${t.speedRegions.length} speed regions; output ${fmt(t.outputDurationMs)}`,
 	);
 	console.log(JSON.stringify({ zoomRegions: t.zoomRegions, trimRegions: t.trimRegions, speedRegions: t.speedRegions }, null, 1));
 	if (flags.render) {
-		const r = await renderProject({ projectPath: res.projectPath, ...renderFlags(flags), log, onProgress: progressPrinter(true) });
+		const r = await renderProject({
+			projectPath: res.projectPath,
+			cursor: t.options?.cursor,
+			...renderFlags(flags),
+			log,
+			onProgress: progressPrinter(true),
+		});
 		printRender(r);
 	}
 }
@@ -190,6 +203,21 @@ async function cmdSheet({ positionals, flags }: ParsedArgs) {
 	log(`contact sheet (${sheet.tool}): ${sheet.sheet}`);
 	console.log(sheet.sheet);
 	if (sheet.report) console.log(sheet.report);
+}
+
+async function cmdGif({ positionals, flags }: ParsedArgs) {
+	let target = path.resolve(positionals[0]);
+	if (fs.existsSync(target) && fs.statSync(target).isDirectory()) {
+		const tl = readTimeline(target);
+		target = path.join(target, tl.files?.video ?? `${tl.scenario}.mp4`);
+	}
+	if (!fs.existsSync(target)) throw new DemoreelError(`video not found: ${target}`, "render it first: demoreel render <project>");
+	const g = await exportGif(target, flags.out ? path.resolve(String(flags.out)) : undefined, {
+		fps: flags.fps !== undefined ? Number(flags.fps) : undefined,
+		width: flags.width !== undefined ? Number(flags.width) : undefined,
+	});
+	log(`gif: ${g.outputPath} (${(g.bytes / 1e6).toFixed(1)} MB, ${g.width || "source"}px @ ${g.fps}fps)`);
+	console.log(g.outputPath);
 }
 
 async function cmdLogin({ positionals, flags }: ParsedArgs) {
@@ -418,6 +446,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 		rezoom: cmdRezoom,
 		validate: cmdValidate,
 		sheet: cmdSheet,
+		gif: cmdGif,
 		inspect: cmdInspect,
 		login: cmdLogin,
 		init: cmdInit,

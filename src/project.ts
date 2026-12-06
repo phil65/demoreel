@@ -5,10 +5,21 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import type { Caption, CursorSample, SpeedRegion, TrimRegion, ZoomRegion } from "./types.ts";
+import type { ActionRecord, Caption, CursorSample, SpeedRegion, TrimRegion, ZoomRegion } from "./types.ts";
 
 export const PROJECT_VERSION = 2;
 export const CURSOR_TELEMETRY_VERSION = 2;
+
+export type KeyHudPosition = "bottom-right" | "top-right" | "bottom-left" | "top-left";
+
+export interface KeyHudOptions {
+	/** Corner where shortcut keycap badges appear (default "bottom-right"). */
+	position?: KeyHudPosition;
+	/** How long each keycap stays visible (ms, default 1100). */
+	durationMs?: number;
+	/** Font size in px (default 24). */
+	fontSize?: number;
+}
 
 export interface LookOptions {
 	/** Wallpaper: "#hex", CSS gradient, or one of OpenScreen's "/wallpapers/wallpaperN.jpg". */
@@ -23,6 +34,8 @@ export interface LookOptions {
 	/** Where captions sit; "auto" (default) = bottom, unless that covers an active target. */
 	captionPosition: "auto" | "bottom" | "top";
 	captionFontSize: number;
+	/** Show floating keycap pills for `scene.press()` shortcuts (default false). */
+	showKeys?: boolean | KeyHudOptions;
 }
 
 export const DEFAULT_LOOK: LookOptions = {
@@ -34,11 +47,101 @@ export const DEFAULT_LOOK: LookOptions = {
 	aspectRatio: "16:9",
 	captionPosition: "auto",
 	captionFontSize: 30,
+	showKeys: false,
 };
 
 /** Caption box in percent of the output canvas (OpenScreen annotation position/size). */
 export function captionRect(position: LookOptions["captionPosition"] | undefined) {
 	return { x: 15, y: position === "top" ? 3.5 : 88.5, width: 70, height: 8 };
+}
+
+const KEY_LABELS: Record<string, string> = {
+	meta: "⌘",
+	cmd: "⌘",
+	command: "⌘",
+	control: "Ctrl",
+	ctrl: "Ctrl",
+	controlormeta: "⌘",
+	shift: "⇧",
+	alt: "Alt",
+	option: "⌥",
+	enter: "↵",
+	return: "↵",
+	escape: "Esc",
+	esc: "Esc",
+	backspace: "⌫",
+	delete: "Del",
+	tab: "⇥",
+	space: "Space",
+	" ": "Space",
+	arrowup: "↑",
+	arrowdown: "↓",
+	arrowleft: "←",
+	arrowright: "→",
+};
+
+/** Formats a Playwright key chord (e.g. "Control+Shift+K") into a compact keycap label ("Ctrl + ⇧ + K"). */
+export function formatKeycap(key: string): string {
+	return key
+		.split("+")
+		.map((part) => {
+			const trimmed = part.trim();
+			const mapped = KEY_LABELS[trimmed.toLowerCase()];
+			if (mapped) return mapped;
+			return trimmed.length === 1 ? trimmed.toUpperCase() : trimmed;
+		})
+		.filter(Boolean)
+		.join(" + ");
+}
+
+/** Keycap HUD box in percent of the output canvas (sits clear of top/bottom captions). */
+export function keycapRect(position: KeyHudPosition = "bottom-right", text = "") {
+	const width = Math.min(34, Math.max(12, 8 + text.length * 1.5));
+	const height = 6.5;
+	const x = position.endsWith("left") ? 4 : 95 - width;
+	const y = position.startsWith("top") ? 13 : 77.5;
+	return { x: Math.round(x * 10) / 10, y, width: Math.round(width * 10) / 10, height };
+}
+
+/** Builds OpenScreen text annotations for `scene.press()` actions when enabled globally or per-action. */
+export function keycapAnnotations(actions: ActionRecord[], look: LookOptions = DEFAULT_LOOK, startZIndex = 1) {
+	const globalOn = Boolean(look.showKeys);
+	const opts: KeyHudOptions = typeof look.showKeys === "object" && look.showKeys ? look.showKeys : {};
+	const position = opts.position ?? "bottom-right";
+	const defaultDur = opts.durationMs ?? 1100;
+	const fontSize = opts.fontSize ?? 24;
+
+	const presses = actions.filter((a) => a.kind === "press" && (a.showKey ?? globalOn) && (a.text ?? a.label));
+	return presses.map((a, i) => {
+		const raw = a.text ?? a.label ?? "";
+		const text = formatKeycap(raw);
+		const r = keycapRect(position, text);
+		const nextStart = presses[i + 1]?.startMs;
+		const desiredEnd = a.startMs + (a.keyDurationMs ?? defaultDur);
+		const endMs = nextStart !== undefined ? Math.max(a.startMs + 250, Math.min(desiredEnd, nextStart - 60)) : desiredEnd;
+		return {
+			id: `keycap-${i + 1}`,
+			startMs: Math.round(a.startMs),
+			endMs: Math.round(endMs),
+			type: "text",
+			content: text,
+			textContent: text,
+			position: { x: r.x, y: r.y },
+			size: { width: r.width, height: r.height },
+			style: {
+				color: "#f8fafc",
+				backgroundColor: "rgba(15, 18, 32, 0.88)",
+				fontSize,
+				fontFamily: "'JetBrains Mono', ui-monospace, 'DejaVu Sans Mono', monospace",
+				fontWeight: "bold",
+				fontStyle: "normal",
+				textDecoration: "none",
+				textAlign: "center",
+				textAnimation: "none",
+			},
+			zIndex: startZIndex + i,
+		};
+	});
 }
 
 export function captionAnnotations(captions: Caption[], look: LookOptions = DEFAULT_LOOK) {
@@ -73,6 +176,7 @@ export interface BuildProjectOptions {
 	videoPath: string;
 	zoomRegions: ZoomRegion[];
 	captions: Caption[];
+	actions?: ActionRecord[];
 	trimRegions?: TrimRegion[];
 	speedRegions?: SpeedRegion[];
 	look?: Partial<LookOptions>;
@@ -83,6 +187,8 @@ export type OpenScreenProject = ReturnType<typeof buildProject>;
 export function buildProject(opts: BuildProjectOptions) {
 	const look = { ...DEFAULT_LOOK, ...opts.look };
 	const videoPath = path.resolve(opts.videoPath);
+	const captions = captionAnnotations(opts.captions, look);
+	const keycaps = keycapAnnotations(opts.actions ?? [], look, captions.length + 1);
 	return {
 		version: PROJECT_VERSION,
 		// Legacy field: OpenScreen <= 1.2 (v1 projects) only reads `videoPath`; >= 1.3 prefers `media`.
@@ -105,7 +211,7 @@ export function buildProject(opts: BuildProjectOptions) {
 			autoFocusAll: false,
 			trimRegions: opts.trimRegions ?? [],
 			speedRegions: opts.speedRegions ?? [],
-			annotationRegions: captionAnnotations(opts.captions, look),
+			annotationRegions: [...captions, ...keycaps],
 			aspectRatio: look.aspectRatio,
 			webcamLayoutPreset: "picture-in-picture",
 			webcamMaskShape: "rectangle",

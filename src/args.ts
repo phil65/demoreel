@@ -34,6 +34,7 @@ export const COMMANDS: Record<string, CommandSpec> = {
 		flags: {
 			out: { type: "string", alias: "o", value: "DIR", description: "output directory (default out/<name>)" },
 			render: { type: "boolean", description: "render the MP4 (default; --no-render to only record)" },
+			gif: { type: "boolean", description: "also export a palette-optimised GIF next to the MP4" },
 			sheet: { type: "boolean", description: "write a contact sheet after rendering (default)" },
 			gpu,
 			fps,
@@ -73,6 +74,7 @@ export const COMMANDS: Record<string, CommandSpec> = {
 			"auto-zoom": { type: "boolean", description: "automatic zooms (--no-auto-zoom: only scene.zoom())" },
 			"trim-idle": trimIdle,
 			"idle-options": { type: "string", value: "JSON", description: 'e.g. \'{"minMs":1500,"keepMs":800,"mode":"speed"}\'' },
+			"show-keys": { type: "boolean", description: "toggle keycap HUD overlays for scene.press() shortcuts" },
 			render: { type: "boolean", description: "render the MP4 afterwards" },
 			gpu,
 			fps,
@@ -95,6 +97,16 @@ export const COMMANDS: Record<string, CommandSpec> = {
 			marks: { type: "string", value: "FILE", description: "framesheet marks (default: marks.json next to the video)" },
 			frames,
 			framesheet,
+		},
+	},
+	gif: {
+		usage: "gif <video.mp4|outdir>",
+		description: "export a palette-optimised GIF from a rendered MP4 (for READMEs and docs)",
+		positionals: { min: 1, max: 1 },
+		flags: {
+			out: { type: "string", alias: "o", value: "FILE", description: "output GIF path (default: next to the MP4)" },
+			fps: { type: "number", value: "N", description: "GIF frame rate (default 12)" },
+			width: { type: "number", value: "PX", description: "GIF width in px, height auto (default 960; 0 = source)" },
 		},
 	},
 	inspect: {

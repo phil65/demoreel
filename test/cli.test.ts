@@ -147,3 +147,18 @@ describe("static server path resolution", () => {
 		expect(resolveInRoot(root, "/missing.js")).toBeNull();
 	});
 });
+
+describe("gif and show-keys CLI flags", () => {
+	it("parses gif command and run --gif / rezoom --show-keys flags", () => {
+		const g = parseArgs(["gif", "out/demo", "--fps", "15", "--width", "800"]);
+		expect(g.command).toBe("gif");
+		expect(g.positionals).toEqual(["out/demo"]);
+		expect(g.flags).toEqual({ fps: 15, width: 800 });
+
+		const r = parseArgs(["run", "demo.ts", "--gif"]);
+		expect(r.flags.gif).toBe(true);
+
+		const z = parseArgs(["rezoom", "out/demo", "--show-keys"]);
+		expect(z.flags["show-keys"]).toBe(true);
+	});
+});

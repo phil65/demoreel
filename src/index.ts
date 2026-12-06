@@ -15,10 +15,12 @@ export {
 export {
 	type ActionOptions,
 	applyZoomAnchor,
+	type ClickRippleOptions,
 	DEFAULT_PACING,
 	describeTarget,
 	type HighlightOptions,
 	type PacingOptions,
+	type PressOptions,
 	resolveTarget,
 	Scene,
 	type SceneClock,
@@ -35,11 +37,17 @@ export {
 	type BuildProjectOptions,
 	captionAnnotations,
 	DEFAULT_LOOK,
+	formatKeycap,
+	keycapAnnotations,
+	type KeyHudOptions,
+	type KeyHudPosition,
+	keycapRect,
 	type LookOptions,
 	normalizeSamples,
 	type OpenScreenProject,
 	writeProject,
 } from "./project.ts";
+export { exportGif, type GifOptions, type GifResult } from "./gif.ts";
 export { buildMarks, type Marks, type MarkPoint, type MarkRegion, type MarkSpan, type MarksInput } from "./marks.ts";
 export { stageLayout, type StageLayout } from "./layout.ts";
 export { compose, rezoom, readTimeline, type Timeline, TIMELINE_VERSION } from "./compose.ts";

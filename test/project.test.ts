@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { boxToStage, stageLayout, toStage, zoomRect } from "../src/layout.ts";
-import { buildCursorData, buildProject, DEFAULT_LOOK, normalizeSamples } from "../src/project.ts";
+import { buildCursorData, buildProject, DEFAULT_LOOK, formatKeycap, keycapAnnotations, normalizeSamples } from "../src/project.ts";
 import { validateProject } from "../src/render.ts";
 import type { CursorSample } from "../src/types.ts";
 
@@ -99,5 +99,39 @@ describe("stage layout", () => {
 		const r = zoomRect(boxToStage(l, vp, { x: 960 - 96, y: 540 - 54, width: 192, height: 108 }), 2, { cx: 0.5, cy: 0.5 });
 		expect(r.w).toBeCloseTo(0.15);
 		expect(r.x + r.w / 2).toBeCloseTo(0.5);
+	});
+});
+
+describe("keycap HUD annotations", () => {
+	it("formats Playwright key chords into compact keycap labels", () => {
+		expect(formatKeycap("Control+k")).toBe("Ctrl + K");
+		expect(formatKeycap("Meta+Shift+p")).toBe("⌘ + ⇧ + P");
+		expect(formatKeycap("Escape")).toBe("Esc");
+		expect(formatKeycap("Enter")).toBe("↵");
+	});
+
+	it("stays opt-in by default, supports per-action showKey, and validates cleanly in OpenScreen", async () => {
+		const actions = [
+			{ kind: "press" as const, startMs: 1000, arriveMs: 1000, endMs: 1000, text: "Control+k", label: "Control+k" },
+			{ kind: "press" as const, startMs: 1600, arriveMs: 1600, endMs: 1600, text: "Enter", label: "Enter", showKey: true },
+		];
+		expect(keycapAnnotations(actions, DEFAULT_LOOK).map((a) => a.content)).toEqual(["↵"]);
+
+		const all = keycapAnnotations(actions, { ...DEFAULT_LOOK, showKeys: { position: "top-right", durationMs: 1200 } });
+		expect(all.map((a) => a.content)).toEqual(["Ctrl + K", "↵"]);
+		// First keycap clamps before the second press starts so consecutive shortcuts don't overlap.
+		expect(all[0].endMs).toBeLessThan(all[1].startMs);
+
+		const proj = buildProject({
+			videoPath: "/tmp/x.mp4",
+			zoomRegions: [],
+			captions: [{ text: "Quick search", startMs: 500, endMs: 2500 }],
+			actions,
+			look: { showKeys: true },
+		});
+		expect(proj.editor.annotationRegions).toHaveLength(3);
+		const v = await validateProject(proj);
+		expect(v.valid).toBe(true);
+		expect(v.changedByNormalize).toEqual([]);
 	});
 });

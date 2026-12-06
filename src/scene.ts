@@ -149,6 +149,15 @@ export interface ZoomOptions {
 	label?: string;
 }
 
+export interface ClickRippleOptions {
+	/** Ring stroke colour (default "rgba(96, 165, 250, 0.9)"). */
+	color?: string;
+	/** Base ring diameter in px before expansion (default 36). */
+	size?: number;
+	/** Ripple animation duration in ms (default 380). */
+	durationMs?: number;
+}
+
 export interface HighlightOptions {
 	/** How long the highlight stays (ms, default 1800). */
 	duration?: number;
@@ -156,11 +165,23 @@ export interface HighlightOptions {
 	color?: string;
 	/** Space between element and outline (px, default 6). */
 	padding?: number;
+	/** Spotlight backdrop dim outside the element (`true` => 0.55 opacity, or a 0-1 alpha). */
+	dim?: boolean | number;
+	/** Optional short callout badge floating next to the highlighted element. */
+	badge?: string;
 	/** Also zoom onto the element while highlighted (default false). */
 	zoom?: boolean | ZoomHint;
 	/** Block until the highlight is gone (default false). */
 	wait?: boolean;
 	label?: string;
+}
+
+export interface PressOptions {
+	label?: string;
+	/** Show a keycap HUD overlay for this key press (overrides `look.showKeys`). */
+	show?: boolean;
+	/** How long the keycap HUD stays visible (ms). */
+	duration?: number;
 }
 
 interface Inspected {
@@ -197,6 +218,7 @@ export class Scene {
 	private recorder: SceneClock | null = null;
 	private startRecording: () => Promise<SceneClock>;
 	private fast: boolean;
+	private clickRipple: Required<ClickRippleOptions> | null;
 	pacing: PacingOptions;
 	/** The underlying Playwright page, for anything the Scene API does not cover. */
 	readonly page: Page;
@@ -206,7 +228,12 @@ export class Scene {
 		page: Page,
 		viewport: Viewport,
 		startRecording: () => Promise<SceneClock>,
-		opts: { seed?: number; pacing?: Partial<PacingOptions>; fast?: boolean } = {},
+		opts: {
+			seed?: number;
+			pacing?: Partial<PacingOptions>;
+			clickRipple?: boolean | ClickRippleOptions;
+			fast?: boolean;
+		} = {},
 	) {
 		this.page = page;
 		this.viewport = viewport;
@@ -215,6 +242,13 @@ export class Scene {
 		this.rand = mulberry32(opts.seed ?? 42);
 		this.pacing = { ...DEFAULT_PACING, ...opts.pacing };
 		this.cursor = { x: viewport.width * 0.62, y: viewport.height * 0.72 };
+		this.clickRipple = opts.clickRipple
+			? {
+					color: (typeof opts.clickRipple === "object" ? opts.clickRipple.color : undefined) ?? "rgba(96, 165, 250, 0.9)",
+					size: (typeof opts.clickRipple === "object" ? opts.clickRipple.size : undefined) ?? 36,
+					durationMs: (typeof opts.clickRipple === "object" ? opts.clickRipple.durationMs : undefined) ?? 380,
+				}
+			: null;
 	}
 
 	// ---- clock / telemetry -------------------------------------------------------------------
@@ -341,7 +375,44 @@ export class Scene {
 		this.sample("move");
 	}
 
+	private async showClickRipple(at: Point) {
+		if (!this.clickRipple || this.fast) return;
+		const cfg = this.clickRipple;
+		await this.page
+			.evaluate(
+				(o) => {
+					const d = document.createElement("div");
+					d.setAttribute("data-demoreel-ripple", "");
+					d.style.cssText = [
+						"position:fixed",
+						`left:${o.x}px`,
+						`top:${o.y}px`,
+						`width:${o.size}px`,
+						`height:${o.size}px`,
+						"border-radius:9999px",
+						`border:3px solid ${o.color}`,
+						`box-shadow:0 0 12px color-mix(in srgb, ${o.color} 50%, transparent)`,
+						"pointer-events:none",
+						"z-index:2147483647",
+						"transform:translate(-50%,-50%) scale(0.35)",
+					].join(";");
+					document.documentElement.appendChild(d);
+					const anim = d.animate(
+						[
+							{ transform: "translate(-50%,-50%) scale(0.35)", opacity: 0.95 },
+							{ transform: "translate(-50%,-50%) scale(1.75)", opacity: 0 },
+						],
+						{ duration: o.durationMs, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "forwards" },
+					);
+					anim.onfinish = () => d.remove();
+				},
+				{ x: at.x, y: at.y, ...cfg },
+			)
+			.catch(() => {});
+	}
+
 	private async clickHere() {
+		await this.showClickRipple(this.cursor);
 		await this.page.mouse.down();
 		this.sample("click");
 		await sleep(this.ms(70 + this.rand() * 40));
@@ -415,6 +486,7 @@ export class Scene {
 		await this.travel(this.aimPoint(box), box, kind);
 		const arriveMs = this.now();
 		await sleep(this.ms(this.pacing.aimDwell));
+		await this.showClickRipple(this.cursor);
 		this.sample("click");
 		await loc.selectOption(value);
 		await sleep(this.ms(70));
@@ -543,12 +615,20 @@ export class Scene {
 	}
 
 	/** Presses a key or chord (Playwright syntax, e.g. "Enter", "Control+K"). */
-	async press(key: string, opts: { label?: string } = {}) {
+	async press(key: string, opts: PressOptions = {}) {
 		await this.ensureRecording();
 		const startMs = this.now();
 		await this.page.keyboard.press(key);
-		this.record({ kind: "press", startMs, arriveMs: startMs, label: opts.label ?? key });
-		await sleep(this.ms(300));
+		this.record({
+			kind: "press",
+			startMs,
+			arriveMs: startMs,
+			label: opts.label ?? key,
+			text: key,
+			...(opts.show !== undefined ? { showKey: opts.show } : {}),
+			...(opts.duration !== undefined ? { keyDurationMs: opts.duration } : {}),
+		});
+		await sleep(this.ms(260));
 	}
 
 	async hover(target: Target, opts: ActionOptions & { dwell?: number } = {}) {
@@ -673,17 +753,20 @@ export class Scene {
 		if (opts.wait && !this.fast) await sleep(duration);
 	}
 
-	/** Draws an outline around an element in the page (recorded, so it zooms with the page). */
+	/** Draws an outline (and optional spotlight dim / badge) around an element in the page. */
 	async highlight(target: Target, opts: HighlightOptions = {}) {
 		await this.ensureRecording();
 		const { loc, box, anchor } = await this.prepare(target);
 		const startMs = this.now();
 		const duration = this.ms(opts.duration ?? 1800);
+		const dimAlpha = opts.dim === true ? 0.55 : typeof opts.dim === "number" ? Math.min(0.95, Math.max(0, opts.dim)) : 0;
 		await loc.evaluate(
 			(el, o) => {
 				const r = el.getBoundingClientRect();
 				const d = document.createElement("div");
 				d.setAttribute("data-demoreel-highlight", "");
+				const glow = `0 0 0 4px color-mix(in srgb, ${o.color} 30%, transparent), 0 0 24px 4px color-mix(in srgb, ${o.color} 45%, transparent)`;
+				const shadow = o.dimAlpha > 0 ? `${glow}, 0 0 0 9999px rgba(6, 9, 20, ${o.dimAlpha})` : glow;
 				d.style.cssText = [
 					"position:fixed",
 					`left:${r.left - o.padding}px`,
@@ -692,12 +775,30 @@ export class Scene {
 					`height:${r.height + 2 * o.padding}px`,
 					`border:3px solid ${o.color}`,
 					"border-radius:10px",
-					`box-shadow:0 0 0 4px color-mix(in srgb, ${o.color} 30%, transparent), 0 0 24px 4px color-mix(in srgb, ${o.color} 45%, transparent)`,
+					`box-shadow:${shadow}`,
 					"pointer-events:none",
 					"z-index:2147483647",
 					"opacity:0",
 					"transition:opacity 220ms ease-out",
 				].join(";");
+				if (o.badge) {
+					const b = document.createElement("div");
+					b.textContent = o.badge;
+					const above = r.top - o.padding > 44;
+					b.style.cssText = [
+						"position:absolute",
+						"left:0",
+						above ? "bottom:calc(100% + 10px)" : "top:calc(100% + 10px)",
+						`background:${o.color}`,
+						"color:#0b1020",
+						"font:700 13px/1.2 Inter,system-ui,-apple-system,sans-serif",
+						"padding:5px 10px",
+						"border-radius:7px",
+						"white-space:nowrap",
+						"box-shadow:0 4px 16px rgba(0,0,0,0.35)",
+					].join(";");
+					d.appendChild(b);
+				}
 				document.documentElement.appendChild(d);
 				requestAnimationFrame(() => {
 					d.style.opacity = "1";
@@ -707,7 +808,7 @@ export class Scene {
 					setTimeout(() => d.remove(), 260);
 				}, Math.max(0, o.duration - 260));
 			},
-			{ duration, color: opts.color ?? "#ffcc00", padding: opts.padding ?? 6 },
+			{ duration, color: opts.color ?? "#ffcc00", padding: opts.padding ?? 6, dimAlpha, badge: opts.badge ?? "" },
 		);
 		this.record({
 			kind: "highlight",

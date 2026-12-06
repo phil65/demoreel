@@ -63,6 +63,10 @@ export interface ActionRecord {
 	point?: { x: number; y: number };
 	label?: string;
 	text?: string;
+	/** For `press` actions: override whether a keycap HUD overlay is shown for this key. */
+	showKey?: boolean;
+	/** For `press` actions: how long the keycap HUD stays visible (ms). */
+	keyDurationMs?: number;
 }
 
 export interface ZoomHint {

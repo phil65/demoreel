@@ -9,6 +9,7 @@ import { deriveIdleRegions, type IdleOptions, sourceToOutputMs } from "./idle.ts
 import { stageLayout } from "./layout.ts";
 import { buildMarks, type Marks, placeCaptions, targetRects } from "./marks.ts";
 import { buildCursorData, buildProject, DEFAULT_LOOK, type LookOptions } from "./project.ts";
+import type { CursorStyle } from "./render.ts";
 import type { ActionRecord, Caption, CursorSample, SpeedRegion, TrimRegion, Viewport, ZoomRegion } from "./types.ts";
 import { deriveZoomRegions, type ZoomOptions } from "./zoom.ts";
 
@@ -25,7 +26,12 @@ export interface Timeline {
 	frameCount: number;
 	viewport: Viewport;
 	frameSize: Viewport;
-	options: { zoom: Partial<ZoomOptions>; look: Partial<LookOptions>; trimIdle: Partial<IdleOptions> | false };
+	options: {
+		zoom: Partial<ZoomOptions>;
+		look: Partial<LookOptions>;
+		trimIdle: Partial<IdleOptions> | false;
+		cursor?: CursorStyle;
+	};
 	actions: ActionRecord[];
 	zoomRegions: ZoomRegion[];
 	trimRegions: TrimRegion[];
@@ -53,6 +59,7 @@ export interface ComposeInput {
 	zoom?: Partial<ZoomOptions>;
 	look?: Partial<LookOptions>;
 	trimIdle?: Partial<IdleOptions> | boolean;
+	cursor?: CursorStyle;
 }
 
 export interface ComposeResult {
@@ -93,6 +100,7 @@ export function compose(input: ComposeInput, opts: { keepProjectFrom?: string } 
 		videoPath: input.videoPath,
 		zoomRegions,
 		captions,
+		actions: input.actions,
 		trimRegions,
 		speedRegions,
 		look,
@@ -136,6 +144,7 @@ export function compose(input: ComposeInput, opts: { keepProjectFrom?: string } 
 			zoom: input.zoom ?? {},
 			look: input.look ?? {},
 			trimIdle: idleOpts ?? false,
+			...(input.cursor ? { cursor: input.cursor } : {}),
 		},
 		actions: input.actions.map(roundAction),
 		zoomRegions,
@@ -182,7 +191,7 @@ export function readTimeline(dir: string): Timeline {
 /** Re-derives zoom / idle regions, project and marks from an output dir's timeline.json. */
 export function rezoom(
 	dir: string,
-	overrides: { zoom?: Partial<ZoomOptions>; trimIdle?: Partial<IdleOptions> | boolean; look?: Partial<LookOptions> } = {},
+	overrides: { zoom?: Partial<ZoomOptions>; trimIdle?: Partial<IdleOptions> | boolean; look?: Partial<LookOptions>; cursor?: CursorStyle } = {},
 ): ComposeResult {
 	const tl = readTimeline(dir);
 	const recording = path.join(dir, tl.files?.recording ?? "recording.mp4");
@@ -195,6 +204,7 @@ export function rezoom(
 				? { ...(tl.options?.trimIdle || {}) }
 				: overrides.trimIdle;
 	const projectPath = path.join(dir, `${tl.scenario}.openscreen`);
+	const cursor = overrides.cursor ?? tl.options?.cursor;
 	return compose(
 		{
 			name: tl.scenario,
@@ -212,6 +222,7 @@ export function rezoom(
 			zoom: { ...tl.options?.zoom, ...overrides.zoom },
 			look: { ...tl.options?.look, ...overrides.look },
 			trimIdle: trimIdle ?? false,
+			cursor,
 		},
 		{ keepProjectFrom: overrides.look ? undefined : projectPath },
 	);
