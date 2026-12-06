@@ -27,10 +27,12 @@ import { defineScenario } from "@phil65/demoreel";
 export default defineScenario({
 	name: "checkout",
 	viewport: { width: 1920, height: 1080 },
+	// serve: "./app",       // serve a local static folder (relative to scenario) -> use `await scene.goto("/")`
+	// redact: ["#api-key"], // CSS selectors blurred BEFORE frame 0 (stays blurred across zooms/scrolls/navigations)
 	cssZoom: 1.5,            // only for pages whose layout you control; crisper text
 	// trimIdle: true,       // cut dead time ({ ignoreFrames: true } for WebGL / rAF / spinner apps)
 	async run(scene) {
-		await scene.goto("http://localhost:3000/");
+		await scene.goto("http://localhost:3000/"); // or `await scene.goto("/")` when `serve` is set
 		await scene.caption("Pay in two clicks", { duration: 2800 });
 		await scene.click({ role: "button", name: "Add to cart" });
 		await scene.select({ label: "Plan" }, "pro");
@@ -57,11 +59,11 @@ export default defineScenario({
     renders crisp shortcut keycap pills (`Ctrl + K`, `Esc`) as OpenScreen annotations (also toggleable via `demoreel rezoom --show-keys`).
   - `clickRipple: true` (or `{ color, size, durationMs }`) adds an expanding translucent ring at each click.
   - `scene.highlight(target, { dim: true, badge: "..." })` adds a spotlight backdrop dim and optional callout pill.
-  - `scene.blur(target, { type: "blur" | "mosaic", mode?: "auto" | "dom" | "overlay" })` (alias `scene.redact()`) blurs sensitive API keys, emails, or account IDs (DOM Gaussian blurs stay locked through scrolling & zooms; defaults to `"end"`).
+  - `redact: ["#api-key"]` on `defineScenario(...)` injects a blur stylesheet *before* frame 0 so secrets are never visible even on the opening frame; `scene.blur(target, { type: "blur" | "mosaic", mode?: "auto" | "dom" | "overlay" })` (alias `scene.redact()`) blurs mid-scenario (DOM Gaussian blurs stay locked through scrolling & zooms; defaults to `"end"`).
   - `scene.arrow(target, { direction: "down-right", color: "#ffcc00" })` draws a crisp camera-projected vector arrow pointing at an element.
-  - `scene.image("./badge.png", { x, y, width, height })` and `look: { watermark: { src: "./logo.png", position: "bottom-right" } }` render image/logo overlays.
+  - `scene.image("./badge.png", { x, y, width, height })` and `look: { watermark: { src: "./logo.png", position: "bottom-right", width: 8, height: 8 } }` render image/logo overlays (`x`, `y`, `width`, `height` are **stage percentages `0..100`**, not pixels; default watermark is `10`×`8`, and relative `src` paths resolve from the scenario file).
   - `look: { captionAnimation: "fade" | "rise" | "pop" | "typewriter", showBlur: true, crop: { x, y, width, height } }` tune caption animations, blurred wallpaper backdrop, and frame crop.
-  - `cursor: { size, clickBounce, smoothing, motionBlur, show }` tunes OpenScreen's rendered cursor per scenario.
+  - `cursor: { size, clickBounce, smoothing, motionBlur, show }` tunes OpenScreen's rendered cursor (`size` is a **scale multiplier**, default `3`, typical `1.5–4`, NOT pixels — values >8 are clamped).
 - `depth` is an **integer tier `1..6`**, not a raw zoom multiplier:
   `1 = 1.25x`, `2 = 1.5x`, `3 = 1.8x`, `4 = 2.2x`, `5 = 3x`, `6 = 5x`.
 - One idea per caption, 2.5-3.5 s each; start the caption before the action it explains.

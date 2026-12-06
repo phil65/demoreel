@@ -54,6 +54,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
     "test:integration": "DEMOREEL_INTEGRATION=1 vitest run test/integration.test.ts",
+    "eval": "node eval/run.ts",
     "demo:local": "node dist/cli.js run examples/local-demo.ts --out out/local",
     "vendor": "node scripts/vendor-openscreen.ts",
     "version": "node -e 'const fs=require(\"node:fs\"),v=JSON.parse(fs.readFileSync(\"package.json\",\"utf8\")).version,s=JSON.parse(fs.readFileSync(\"server.json\",\"utf8\"));s.version=v;s.packages[0].version=v;fs.writeFileSync(\"server.json\",JSON.stringify(s,null,2)+\"\\n\")' && git add server.json",

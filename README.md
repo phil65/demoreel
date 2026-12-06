@@ -122,7 +122,7 @@ when given) is used and scrolled into view if needed; structured targets also pr
 default labels in `timeline.json` and `marks.json`. `scene.page` is the raw Playwright page.
 
 Scenario options: `viewport`, `cssZoom` (crisper text: lay out at a smaller size and scale
-up), `serve` (static dir served at `ctx.baseUrl`), `storageState` (Playwright storageState
+up), `serve` (static dir served at `ctx.baseUrl`, so `scene.goto("/")` works directly), `redact` (CSS selectors blurred before frame 0), `storageState` (Playwright storageState
 JSON, relative to the scenario file), `colorScheme`, `seed`, `pacing`
 (`speed`, `beforeAction`, `afterClick`, `typeDelay`, ...), `zoom` (see below), `look`
 (`wallpaper`, `padding`, `borderRadius`, `shadowIntensity`, `showBlur`, `crop`, `aspectRatio`,

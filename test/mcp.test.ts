@@ -1,6 +1,10 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parseArgs } from "../src/args.ts";
+import { loadScenario } from "../src/load.ts";
 import { createMcpServer } from "../src/mcp.ts";
 
 describe("demoreel MCP server", () => {
@@ -32,6 +36,28 @@ describe("demoreel MCP server", () => {
 		for (const tool of tools) {
 			expect(tool.description).toBeTruthy();
 			expect(tool.inputSchema.type).toBe("object");
+		}
+	});
+
+	it("returns a helpful error if inspect_page is given a PNG path", async () => {
+		const res = await client.callTool({ name: "inspect_page", arguments: { target: "out/demo/sheet.png" } });
+		expect(res.isError).toBe(true);
+		const text = (res.content as Array<{ type: string; text?: string }>)[0]?.text ?? "";
+		expect(text).toContain("inspect_frame");
+	});
+
+	it("loadScenario busts Node ESM cache when a scenario file is edited", async () => {
+		const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "demoreel-load-"));
+		const f = path.join(tmp, "demo.mjs");
+		try {
+			fs.writeFileSync(f, `export default { name: "v1", async run() {} };\n`);
+			const s1 = await loadScenario(f);
+			expect(s1.name).toBe("v1");
+			fs.writeFileSync(f, `export default { name: "v2", async run() {} };\n`);
+			const s2 = await loadScenario(f);
+			expect(s2.name).toBe("v2");
+		} finally {
+			fs.rmSync(tmp, { recursive: true, force: true });
 		}
 	});
 });

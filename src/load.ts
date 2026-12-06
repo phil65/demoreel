@@ -6,6 +6,7 @@
  * - `.ts` on Node >= 22.18 / 23.6: native type stripping (erasable TypeScript only).
  * - otherwise: `tsx` or `jiti`, if installed next to the scenario or in the cwd.
  */
+import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -39,7 +40,9 @@ function pickScenario(mod: Record<string, unknown>, file: string): Scenario {
 
 export async function loadScenario(file: string): Promise<Scenario> {
 	const abs = path.resolve(file);
-	const url = pathToFileURL(abs).href;
+	// Cache-bust ESM import so long-running processes (e.g. `demoreel mcp`) reload edited scenarios.
+	const mtime = fs.existsSync(abs) ? Math.trunc(fs.statSync(abs).mtimeMs) : 0;
+	const url = `${pathToFileURL(abs).href}?t=${mtime}-${Date.now()}`;
 	const versions = process.versions as Record<string, string | undefined>;
 	const native = !isTs(abs) || Boolean(versions.bun) || Boolean(versions.deno);
 	let firstError: unknown = null;

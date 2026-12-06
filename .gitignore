@@ -4,3 +4,4 @@ out/
 *.log
 *.tgz
 .frames/
+eval/out/

@@ -134,6 +134,15 @@ export async function renderProject(opts: RenderOptions): Promise<RenderResult> 
 			timeout: 60_000,
 		});
 		const tReady = Date.now();
+		const preWarnings: string[] = [];
+		let safeCursor = opts.cursor;
+		if (safeCursor?.size !== undefined && (safeCursor.size > 8 || safeCursor.size < 0.5)) {
+			const clamped = Math.min(8, Math.max(0.5, safeCursor.size));
+			preWarnings.push(
+				`cursor.size=${safeCursor.size} is a scale multiplier (default 3, not pixels) — clamped to ${clamped}`,
+			);
+			safeCursor = { ...safeCursor, size: clamped };
+		}
 		const result = await page.evaluate(
 			(req) => (window as unknown as { demoreel: { render(r: unknown): Promise<Record<string, unknown>> } }).demoreel.render(req),
 			{
@@ -142,10 +151,10 @@ export async function renderProject(opts: RenderOptions): Promise<RenderResult> 
 				videoUrl: mediaUrl,
 				frameRate: opts.frameRate ?? 30,
 				quality: opts.quality,
-				cursor: opts.cursor,
+				cursor: safeCursor,
 			},
 		);
-		const warnings = [...((result.warnings as string[]) ?? [])];
+		const warnings = [...preWarnings, ...((result.warnings as string[]) ?? [])];
 		let bytes = result.bytes as number;
 		let audioMuxed = false;
 		let musicMuxed = false;

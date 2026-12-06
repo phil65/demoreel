@@ -52,6 +52,11 @@ export interface Scenario {
 	voice?: VoiceConfig;
 	/** Background music bed: local path, HTTP(S) URL, or AI-generated config (ElevenLabs Music / Google Lyria). */
 	music?: MusicInput;
+	/**
+	 * CSS selectors to blur via an init-script stylesheet *before* first paint (guaranteed blurred
+	 * from frame 0 and across navigations/scrolls/zooms — ideal for API keys, emails, or tokens).
+	 */
+	redact?: string[];
 	run(scene: Scene, ctx: ScenarioContext): Promise<void>;
 }
 
@@ -167,6 +172,7 @@ async function openScenarioSession(input: Scenario, opts: SessionOptions): Promi
 			viewport,
 			deviceScaleFactor: 1,
 			colorScheme: scenario.colorScheme ?? "light",
+			...(server ? { baseURL: server.url } : {}),
 			...(storageState ? { storageState } : {}),
 		});
 		if (scenario.cssZoom && scenario.cssZoom !== 1) {
@@ -176,6 +182,20 @@ async function openScenarioSession(input: Scenario, opts: SessionOptions): Promi
 				new MutationObserver(apply).observe(document, { childList: true });
 				document.addEventListener("DOMContentLoaded", apply);
 			}, scenario.cssZoom);
+		}
+		if (scenario.redact && scenario.redact.length > 0) {
+			const selectorList = scenario.redact.join(", ");
+			await context.addInitScript((sel) => {
+				const inject = () => {
+					if (document.getElementById("demoreel-redact-style")) return;
+					const style = document.createElement("style");
+					style.id = "demoreel-redact-style";
+					style.textContent = `${sel} { filter: blur(9px) !important; user-select: none !important; }`;
+					(document.head ?? document.documentElement)?.appendChild(style);
+				};
+				inject();
+				document.addEventListener("DOMContentLoaded", inject);
+			}, selectorList);
 		}
 		const page = await context.newPage();
 		const close = async () => {

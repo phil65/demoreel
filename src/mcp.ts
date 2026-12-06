@@ -141,6 +141,17 @@ export function createMcpServer() {
 			annotations: { readOnlyHint: true, openWorldHint: true },
 		},
 		async ({ target, screenshot, viewport, state }) => {
+			if (/\.(png|jpe?g|webp|gif|mp4|webm)$/i.test(target)) {
+				return {
+					isError: true,
+					content: [
+						{
+							type: "text",
+							text: `inspect_page expects an HTTP(S) URL or a *.scenario.ts/.js file, not "${target}". Use inspect_frame on an MP4/output dir to inspect a rendered frame.`,
+						},
+					],
+				};
+			}
 			const isUrl = /^https?:\/\//i.test(target);
 			let aria = "";
 			let summary = "";

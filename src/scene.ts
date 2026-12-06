@@ -702,6 +702,11 @@ export class Scene {
 		await sleep(this.ms(this.pacing.afterClick));
 	}
 
+	/** Alias for `scene.type()` (types with smooth cursor motion and per-character cadence). */
+	async fill(target: Target, text: string, opts: ActionOptions & { clear?: boolean } = {}) {
+		return this.type(target, text, opts);
+	}
+
 	async type(target: Target, text: string, opts: ActionOptions & { clear?: boolean } = {}) {
 		await this.ensureRecording();
 		await sleep(this.ms(this.pacing.beforeAction));
