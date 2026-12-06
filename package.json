@@ -1,6 +1,6 @@
 {
   "name": "@phil65/demoreel",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "private": false,
   "description": "Scripted product demo videos (videos as code): Playwright scenarios with auto cursor + auto zoom, rendered headless by OpenScreen's exporter.",
   "keywords": [
