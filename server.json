@@ -3,7 +3,7 @@
   "name": "io.github.phil65/demoreel",
   "title": "demoreel",
   "description": "Scripted product demo videos as code: Playwright + auto cursor/zoom + OpenScreen MP4/GIF rendering.",
-  "version": "0.7.2",
+  "version": "0.8.0",
   "websiteUrl": "https://github.com/phil65/demoreel#readme",
   "repository": {
     "url": "https://github.com/phil65/demoreel",
@@ -14,7 +14,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "@phil65/demoreel",
-      "version": "0.7.2",
+      "version": "0.8.0",
       "runtimeHint": "npx",
       "runtimeArguments": [
         {
