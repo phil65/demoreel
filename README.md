@@ -128,7 +128,8 @@ JSON, relative to the scenario file), `colorScheme`, `seed`, `pacing`
 (`wallpaper`, `padding`, `borderRadius`, `shadowIntensity`, `showBlur`, `crop`, `aspectRatio`,
 `captionPosition`, `captionFontSize`, `captionAnimation`, `showKeys`, `watermark`), `cursor` (`size`, `clickBounce`, `smoothing`, `motionBlur`,
 `show`), `clickRipple`, `trimIdle` (`true` or `{ minMs, keepMs, mode, speed, ignoreFrames }`),
-`voice` (`{ provider: "edge" | "openai" | "elevenlabs" | "gemini" | "cartesia" | "deepgram", voice, model, language, speed, pitch, volume, instructions, gapMs, padMs, captions: "vtt" | "burned" | "off", cacheDir }`).
+`voice` (`{ provider: "edge" | "openai" | "elevenlabs" | "gemini" | "cartesia" | "deepgram", voice, model, language, speed, pitch, volume, instructions, gapMs, padMs, captions: "vtt" | "burned" | "off", cacheDir }`),
+`music` (`"./bed.mp3"`, `"https://..."`, or `{ src?, provider?: "elevenlabs" | "gemini", prompt?, model?, instrumental?, volume?, duck?, fadeInMs?, fadeOutMs?, loop?, startOffsetMs?, cacheDir? }`).
 
 ### Voiceover narration (`scene.say`)
 
@@ -157,6 +158,24 @@ export default defineScenario({
 - `trimIdle` automatically keeps every voice cue intact while cutting dead silence between beats.
 - `demoreel render` / `demoreel rezoom --render` stream-copy the OpenScreen H.264 video (`-c:v copy`), mux all cues into AAC audio at post-trim timestamps, and write `<name>.vtt`.
 - Override provider or voice at run time without editing the scenario: `--voice-provider openai --voice nova` or `--no-voice`.
+
+### Background music (`music`)
+
+Layer a local track, cached HTTP(S) URL, or AI-generated instrumental bed (ElevenLabs Music via `ELEVENLABS_API_KEY` or Google Lyria via `GEMINI_API_KEY`). Tracks automatically loop/trim to the rendered duration, fade in/out cleanly, and **auto-duck smoothly under `scene.say()` voiceover cues** in the same `-c:v copy` ffmpeg pass:
+
+```ts
+export default defineScenario({
+	name: "launch",
+	// Static file or URL (cached on disk):
+	music: { src: "./bed.mp3", volume: 0.18, duck: 0.3, fadeInMs: 800, fadeOutMs: 1500 },
+	// Or AI-generated (SHA-256 cached by prompt + 5s duration bucket):
+	// music: { provider: "elevenlabs", prompt: "minimal upbeat lo-fi synth, instrumental" },
+	// music: { provider: "gemini", prompt: "warm clean acoustic tech background" },
+	async run(scene) { /* ... */ },
+});
+```
+
+Override on the CLI or MCP without editing the scenario: `--music ./bed.mp3`, `--music-provider elevenlabs --music-prompt "..."`, or `--no-music` (works on both `run` and `render`).
 
 Library: `recordScenario`, `dryRunScenario`, `resolveStorageState`, `deriveZoomRegions`,
 `deriveIdleRegions`, `buildProject`, `buildCursorData`, `buildMarks`, `renderProject`,

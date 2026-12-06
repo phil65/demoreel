@@ -6,6 +6,7 @@ import { type ComposeResult, compose } from "./compose.ts";
 import { checkFfmpeg, DemoreelError, launchChromium } from "./env.ts";
 import type { IdleOptions } from "./idle.ts";
 import type { LookOptions } from "./project.ts";
+import type { MusicInput } from "./music.ts";
 import { ScreencastRecorder } from "./recorder.ts";
 import type { CursorStyle } from "./render.ts";
 import { type ClickRippleOptions, type PacingOptions, Scene, type SceneClock } from "./scene.ts";
@@ -49,6 +50,8 @@ export interface Scenario {
 	trimIdle?: boolean | Partial<IdleOptions>;
 	/** Voiceover TTS configuration for `scene.say()` (defaults to free Microsoft Edge TTS). */
 	voice?: VoiceConfig;
+	/** Background music bed: local path, HTTP(S) URL, or AI-generated config (ElevenLabs Music / Google Lyria). */
+	music?: MusicInput;
 	run(scene: Scene, ctx: ScenarioContext): Promise<void>;
 }
 
@@ -271,6 +274,7 @@ export async function recordScenario(input: Scenario, opts: RecordOptions = {}):
 		trimIdle: session.scenario.trimIdle,
 		cursor: session.scenario.cursor,
 		voice: session.scenario.voice,
+		music: session.scenario.music,
 	});
 	const result: RecordingResult = {
 		videoPath,

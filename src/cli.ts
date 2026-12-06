@@ -10,6 +10,7 @@ import { checkFfmpeg, DemoreelError, detectGpu, launchChromium } from "./env.ts"
 import { exportGif } from "./gif.ts";
 import { initProject } from "./init.ts";
 import { loadScenario } from "./load.ts";
+import { MUSIC_PROVIDERS, type MusicConfig, type MusicProviderName, normalizeMusicConfig } from "./music.ts";
 import { PACKAGE_ROOT } from "./openscreen.ts";
 import { dryRunScenario, type RecordOptions, recordScenario, resolveStorageState } from "./record.ts";
 import { type RenderResult, renderProject, validateProject } from "./render.ts";
@@ -35,11 +36,41 @@ function progressPrinter(enabled: boolean) {
 }
 
 function printRender(r: RenderResult) {
+	const audioNote = r.audioMuxed ? (r.musicMuxed ? " + audio/music" : " + audio") : "";
 	log(
-		`  rendered ${r.width}x${r.height} ${(r.bytes / 1e6).toFixed(1)} MB in ${fmt(r.renderMs)} (${r.gpu ? "GPU" : "software"}, setup ${fmt(r.setupMs)})${r.audioMuxed ? " + audio" : ""} -> ${r.outputPath}`,
+		`  rendered ${r.width}x${r.height} ${(r.bytes / 1e6).toFixed(1)} MB in ${fmt(r.renderMs)} (${r.gpu ? "GPU" : "software"}, setup ${fmt(r.setupMs)})${audioNote} -> ${r.outputPath}`,
 	);
 	if (r.vttPath) log(`  subtitles: ${r.vttPath}`);
 	if (r.warnings.length) log(`  warnings: ${r.warnings.join("; ")}`);
+}
+
+function musicFlagOverride(flags: ParsedArgs["flags"], base?: MusicConfig): MusicConfig | undefined {
+	if (flags.music === undefined && flags["music-provider"] === undefined && flags["music-prompt"] === undefined && !flags["no-music"]) {
+		return undefined;
+	}
+	const m: MusicConfig = { ...base };
+	if (flags["no-music"]) m.enabled = false;
+	if (typeof flags.music === "string") {
+		m.src = /^https?:\/\//i.test(flags.music) ? flags.music : path.resolve(flags.music);
+		delete m.provider;
+		delete m.prompt;
+		m.enabled = true;
+	}
+	if (flags["music-provider"] !== undefined) {
+		const p = String(flags["music-provider"]);
+		if (!MUSIC_PROVIDERS.includes(p as MusicProviderName)) {
+			throw new UsageError(`--music-provider must be ${MUSIC_PROVIDERS.join(", ")}`);
+		}
+		m.provider = p as MusicProviderName;
+		delete m.src;
+		m.enabled = true;
+	}
+	if (typeof flags["music-prompt"] === "string") {
+		m.prompt = flags["music-prompt"];
+		delete m.src;
+		m.enabled = true;
+	}
+	return m;
 }
 
 function renderFlags(flags: ParsedArgs["flags"]) {
@@ -79,6 +110,8 @@ async function cmdRun({ positionals, flags }: ParsedArgs) {
 		if (typeof flags.voice === "string") voice.voice = flags.voice;
 		overrides.voice = voice;
 	}
+	const musicOverride = musicFlagOverride(flags, normalizeMusicConfig(scenario.music));
+	if (musicOverride) overrides.music = musicOverride;
 	const storageState = flags.state ? String(flags.state) : undefined;
 	if (flags["dry-run"]) {
 		const res = await dryRunScenario(scenario, {
@@ -121,11 +154,18 @@ async function cmdRun({ positionals, flags }: ParsedArgs) {
 	log(`  timeline: ${rec.timelinePath}`);
 	log(`  marks:    ${rec.marksPath}`);
 	if (flags.render === false) return;
+	const baseMusic = normalizeMusicConfig(scenario.music);
+	const resolvedScenarioMusic =
+		baseMusic?.src && !/^https?:\/\//i.test(baseMusic.src) && !path.isAbsolute(baseMusic.src)
+			? { ...baseMusic, src: path.resolve(path.dirname(file), baseMusic.src) }
+			: baseMusic;
+	const effectiveMusic = musicOverride ?? resolvedScenarioMusic;
 	const mp4 = path.join(out, `${scenario.name}.mp4`);
 	const r = await renderProject({
 		projectPath: rec.projectPath,
 		outputPath: mp4,
 		cursor: scenario.cursor,
+		...(effectiveMusic ? { music: effectiveMusic } : {}),
 		...renderFlags(flags),
 		log,
 		onProgress: progressPrinter(true),
@@ -152,9 +192,11 @@ async function cmdRun({ positionals, flags }: ParsedArgs) {
 
 async function cmdRender({ positionals, flags }: ParsedArgs) {
 	const projectPath = path.resolve(positionals[0]);
+	const music = musicFlagOverride(flags);
 	const r = await renderProject({
 		projectPath,
 		outputPath: flags.out ? path.resolve(String(flags.out)) : undefined,
+		...(music ? { music } : {}),
 		...renderFlags(flags),
 		log,
 		onProgress: progressPrinter(true),

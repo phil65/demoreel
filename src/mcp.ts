@@ -15,6 +15,7 @@ import { readTimeline, rezoom } from "./compose.ts";
 import { checkFfmpeg, detectGpu, launchChromium } from "./env.ts";
 import { exportGif } from "./gif.ts";
 import { loadScenario } from "./load.ts";
+import { type MusicConfig, normalizeMusicConfig } from "./music.ts";
 import { dryRunScenario, type RecordOptions, recordScenario, resolveStorageState } from "./record.ts";
 import { renderProject, validateProject } from "./render.ts";
 import { extractFrame, findFramesheet, reviewSheet } from "./sheet.ts";
@@ -270,6 +271,10 @@ export function createMcpServer() {
 				voiceProvider: z.enum(["edge", "openai", "elevenlabs", "gemini", "cartesia", "deepgram"]).optional().describe("Override voiceover TTS provider."),
 				voice: z.string().optional().describe("Override voiceover voice ID."),
 				noVoice: z.boolean().optional().describe("Disable voiceover synthesis for this run."),
+				music: z.string().optional().describe("Background music file path or HTTP(S) URL."),
+				musicProvider: z.enum(["elevenlabs", "gemini"]).optional().describe("AI background music provider (ElevenLabs Music or Google Lyria)."),
+				musicPrompt: z.string().optional().describe("Natural-language prompt for AI background music."),
+				noMusic: z.boolean().optional().describe("Disable background music for this run."),
 			}),
 			annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
 		},
@@ -287,6 +292,33 @@ export function createMcpServer() {
 				if (args.voice) vc.voice = args.voice;
 				if (args.noVoice) vc.enabled = false;
 				overrides.voice = vc;
+			}
+			const baseMusic = normalizeMusicConfig(scenario.music);
+			let effectiveMusic: MusicConfig | undefined =
+				baseMusic?.src && !/^https?:\/\//i.test(baseMusic.src) && !path.isAbsolute(baseMusic.src)
+					? { ...baseMusic, src: path.resolve(path.dirname(file), baseMusic.src) }
+					: baseMusic;
+			if (args.music || args.musicProvider || args.musicPrompt || args.noMusic) {
+				const mc: MusicConfig = { ...effectiveMusic };
+				if (args.noMusic) mc.enabled = false;
+				if (args.music) {
+					mc.src = /^https?:\/\//i.test(args.music) ? args.music : path.resolve(args.music);
+					delete mc.provider;
+					delete mc.prompt;
+					mc.enabled = true;
+				}
+				if (args.musicProvider) {
+					mc.provider = args.musicProvider;
+					delete mc.src;
+					mc.enabled = true;
+				}
+				if (args.musicPrompt) {
+					mc.prompt = args.musicPrompt;
+					delete mc.src;
+					mc.enabled = true;
+				}
+				effectiveMusic = mc;
+				overrides.music = mc;
 			}
 			const outDir = path.resolve(args.outDir ?? path.join("out", scenario.name));
 
@@ -322,6 +354,7 @@ export function createMcpServer() {
 					frameRate: args.fps,
 					quality: args.quality,
 					cursor: scenario.cursor,
+					...(effectiveMusic ? { music: effectiveMusic } : {}),
 					log: logStderr,
 					onProgress: (p) => progress(15 + p * 0.75, `Rendering ${Math.round(p)}%`),
 				});
@@ -332,6 +365,7 @@ export function createMcpServer() {
 				summary.gpu = rendered.gpu;
 				summary.renderMs = rendered.renderMs;
 				if (rendered.audioMuxed) summary.audioMuxed = true;
+				if (rendered.musicMuxed) summary.musicMuxed = true;
 				if (rendered.vttPath) summary.vttPath = rendered.vttPath;
 				if (rec.timeline.voiceCues?.length) {
 					summary.voiceFindings = lintVoiceCues(

@@ -8,6 +8,7 @@ import path from "node:path";
 import { deriveIdleRegions, type IdleOptions, sourceToOutputMs } from "./idle.ts";
 import { stageLayout } from "./layout.ts";
 import { buildMarks, type Marks, placeCaptions, targetRects } from "./marks.ts";
+import { type MusicConfig, type MusicInput, normalizeMusicConfig } from "./music.ts";
 import { buildCursorData, buildProject, DEFAULT_LOOK, type LookOptions } from "./project.ts";
 import type { CursorStyle } from "./render.ts";
 import type {
@@ -45,6 +46,7 @@ export interface Timeline {
 		trimIdle: Partial<IdleOptions> | false;
 		cursor?: CursorStyle;
 		voice?: Omit<VoiceConfig, "apiKey">;
+		music?: Omit<MusicConfig, "apiKey">;
 	};
 	actions: ActionRecord[];
 	zoomRegions: ZoomRegion[];
@@ -85,6 +87,7 @@ export interface ComposeInput {
 	trimIdle?: Partial<IdleOptions> | boolean;
 	cursor?: CursorStyle;
 	voice?: VoiceConfig;
+	music?: MusicInput;
 }
 
 export interface ComposeResult {
@@ -186,6 +189,15 @@ export function compose(input: ComposeInput, opts: { keepProjectFrom?: string } 
 
 	// Never persist secret apiKey into timeline.json.
 	const safeVoice = input.voice ? (({ apiKey: _k, ...rest }) => rest)(input.voice) : undefined;
+	const normMusic = normalizeMusicConfig(input.music);
+	const safeMusic = normMusic
+		? (({ apiKey: _k, ...rest }) => ({
+				...rest,
+				...(rest.src && !/^https?:\/\//i.test(rest.src) && !path.isAbsolute(rest.src)
+					? { src: path.resolve(input.baseDir ?? process.cwd(), rest.src) }
+					: {}),
+			}))(normMusic)
+		: undefined;
 	const timeline: Timeline = {
 		version: TIMELINE_VERSION,
 		scenario: input.name,
@@ -206,6 +218,7 @@ export function compose(input: ComposeInput, opts: { keepProjectFrom?: string } 
 			trimIdle: idleOpts ?? false,
 			...(input.cursor ? { cursor: input.cursor } : {}),
 			...(safeVoice ? { voice: safeVoice } : {}),
+			...(safeMusic ? { music: safeMusic } : {}),
 		},
 		actions: input.actions.map(roundAction),
 		zoomRegions,
@@ -296,6 +309,7 @@ export function rezoom(
 			trimIdle: trimIdle ?? false,
 			cursor,
 			voice: tl.options?.voice,
+			music: tl.options?.music,
 		},
 		{ keepProjectFrom: overrides.look ? undefined : projectPath },
 	);

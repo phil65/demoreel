@@ -53,6 +53,21 @@ export {
 	type VoiceProviderName,
 	type VoiceSynthesizer,
 } from "./voice.ts";
+export {
+	bucketMusicDurationMs,
+	buildDuckingVolumeExpr,
+	defaultMusicCacheDir,
+	extractLyriaAudio,
+	MUSIC_PROVIDERS,
+	type MusicConfig,
+	type MusicInput,
+	type MusicProviderName,
+	muxAudioTracks,
+	type MuxAudioOptions,
+	normalizeMusicConfig,
+	type ResolvedMusicTrack,
+	resolveMusicTrack,
+} from "./music.ts";
 export { DEFAULT_ZOOM_OPTIONS, DEPTH_SCALES, deriveZoomRegions, depthForBox, normalizeDepth, type ZoomOptions } from "./zoom.ts";
 export { DEFAULT_IDLE_OPTIONS, deriveIdleRegions, idleIntervals, type IdleOptions, sourceToOutputMs } from "./idle.ts";
 export {

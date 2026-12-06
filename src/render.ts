@@ -7,10 +7,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DemoreelError, type GpuMode, launchChromium, renderArgs } from "./env.ts";
+import { type MusicConfig, type MusicInput, muxAudioTracks, normalizeMusicConfig, resolveMusicTrack } from "./music.ts";
 import { openscreenProjectApi, rendererDir } from "./openscreen.ts";
 import { type Handler, sendFile, serveStatic } from "./server.ts";
+import { probeDuration } from "./sheet.ts";
 import type { SpeedRegion, TrimRegion, VoiceCue } from "./types.ts";
-import { lintVoiceCues, muxVoiceTrack, type VoiceConfig } from "./voice.ts";
+import { lintVoiceCues, type VoiceConfig } from "./voice.ts";
 
 export interface CursorStyle {
 	/** Cursor scale (OpenScreen default 3). */
@@ -29,6 +31,8 @@ export interface RenderOptions {
 	/** OpenScreen export quality: medium (720p), good (1080p), source. Default: the project's. */
 	quality?: "medium" | "good" | "source";
 	cursor?: CursorStyle;
+	/** Optional background music override (takes precedence over `timeline.json`). */
+	music?: MusicInput;
 	/** `"auto"` (default): use the GPU if one works, else SwiftShader with a warning. */
 	gpu?: GpuMode;
 	/** Print browser console output. */
@@ -52,6 +56,7 @@ export interface RenderResult {
 	setupMs: number;
 	totalMs: number;
 	audioMuxed?: boolean;
+	musicMuxed?: boolean;
 	vttPath?: string;
 }
 
@@ -143,36 +148,75 @@ export async function renderProject(opts: RenderOptions): Promise<RenderResult> 
 		const warnings = [...((result.warnings as string[]) ?? [])];
 		let bytes = result.bytes as number;
 		let audioMuxed = false;
+		let musicMuxed = false;
 		let vttPath: string | undefined;
 
-		// If timeline.json next to the project has voiceCues, mux them into the MP4 (stream-copying video).
+		// Mux voiceCues and/or background music into the MP4 (stream-copying video via `-c:v copy`).
 		const projectDir = path.dirname(projectPath);
 		const timelinePath = path.join(projectDir, "timeline.json");
+		let tl: {
+			outputDurationMs?: number;
+			voiceCues?: VoiceCue[];
+			trimRegions?: TrimRegion[];
+			speedRegions?: SpeedRegion[];
+			options?: { voice?: VoiceConfig; music?: MusicConfig };
+		} | null = null;
 		if (fs.existsSync(timelinePath)) {
 			try {
-				const tl = JSON.parse(fs.readFileSync(timelinePath, "utf8")) as {
-					outputDurationMs?: number;
-					voiceCues?: VoiceCue[];
-					trimRegions?: TrimRegion[];
-					speedRegions?: SpeedRegion[];
-					options?: { voice?: VoiceConfig };
-				};
-				if (tl.voiceCues && tl.voiceCues.length > 0) {
-					const mux = await muxVoiceTrack(outputPath, tl.voiceCues, projectDir, {
-						trims: tl.trimRegions,
-						speeds: tl.speedRegions,
-						writeVtt: tl.options?.voice?.captions !== "off",
+				tl = JSON.parse(fs.readFileSync(timelinePath, "utf8"));
+			} catch (e) {
+				warnings.push(`timeline.json parse skipped: ${(e as Error).message}`);
+			}
+		}
+
+		const voiceCues = tl?.voiceCues ?? [];
+		const baseMusic = normalizeMusicConfig(tl?.options?.music);
+		const overrideMusic = normalizeMusicConfig(opts.music);
+		const effectiveMusic: MusicConfig | undefined =
+			overrideMusic || baseMusic ? { ...baseMusic, ...overrideMusic } : undefined;
+		const wantsMusic = Boolean(
+			effectiveMusic &&
+				effectiveMusic.enabled !== false &&
+				(effectiveMusic.src || (effectiveMusic.provider && effectiveMusic.prompt)),
+		);
+
+		if (voiceCues.length > 0 || wantsMusic) {
+			try {
+				const outDurMs =
+					tl?.outputDurationMs && tl.outputDurationMs > 0
+						? tl.outputDurationMs
+						: Math.round((await probeDuration(outputPath)) * 1000);
+				let musicPath: string | undefined;
+				if (wantsMusic && effectiveMusic) {
+					const resolved = await resolveMusicTrack(effectiveMusic, {
+						durationMs: outDurMs,
+						baseDir: projectDir,
+						log,
 					});
-					audioMuxed = mux.audioMuxed;
-					vttPath = mux.vttPath;
-					if (audioMuxed && fs.existsSync(outputPath)) {
-						bytes = fs.statSync(outputPath).size;
-					}
-					const voiceFindings = lintVoiceCues(tl.voiceCues, tl.outputDurationMs ?? 0, tl.trimRegions, tl.speedRegions);
+					musicPath = resolved.filePath;
+				}
+				const mux = await muxAudioTracks(outputPath, {
+					voiceCues,
+					musicPath,
+					music: effectiveMusic,
+					outputDurationMs: outDurMs,
+					baseDir: projectDir,
+					trims: tl?.trimRegions,
+					speeds: tl?.speedRegions,
+					writeVtt: tl?.options?.voice?.captions !== "off",
+				});
+				audioMuxed = mux.audioMuxed;
+				musicMuxed = mux.musicMuxed;
+				vttPath = mux.vttPath;
+				if (audioMuxed && fs.existsSync(outputPath)) {
+					bytes = fs.statSync(outputPath).size;
+				}
+				if (voiceCues.length > 0) {
+					const voiceFindings = lintVoiceCues(voiceCues, outDurMs, tl?.trimRegions, tl?.speedRegions);
 					for (const f of voiceFindings) warnings.push(`[voice:${f.severity}] ${f.message}`);
 				}
 			} catch (e) {
-				warnings.push(`voice mux skipped: ${(e as Error).message}`);
+				warnings.push(`audio mux skipped: ${(e as Error).message}`);
 			}
 		}
 
@@ -188,6 +232,7 @@ export async function renderProject(opts: RenderOptions): Promise<RenderResult> 
 			setupMs: tReady - t0,
 			totalMs: Date.now() - t0,
 			...(audioMuxed ? { audioMuxed } : {}),
+			...(musicMuxed ? { musicMuxed } : {}),
 			...(vttPath ? { vttPath } : {}),
 		};
 	} catch (e) {
