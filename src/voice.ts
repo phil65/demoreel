@@ -9,19 +9,30 @@ import { DemoreelError, ffmpegBin, run } from "./env.ts";
 import { sourceToOutputMs } from "./idle.ts";
 import type { SpeedRegion, TrimRegion, VoiceCue, WordTiming } from "./types.ts";
 
-export type VoiceProviderName = "edge" | "openai" | "elevenlabs";
+export type VoiceProviderName = "edge" | "openai" | "elevenlabs" | "gemini" | "cartesia" | "deepgram";
+
+export const VOICE_PROVIDERS: readonly VoiceProviderName[] = [
+	"edge",
+	"openai",
+	"elevenlabs",
+	"gemini",
+	"cartesia",
+	"deepgram",
+];
 
 export interface VoiceConfig {
 	/** TTS provider (default `"edge"` — free, no API key required). */
 	provider?: VoiceProviderName;
-	/** Provider voice ID (e.g. `"en-US-AndrewMultilingualNeural"`, `"nova"`). */
+	/** Provider voice ID (e.g. `"en-US-AndrewMultilingualNeural"`, `"nova"`, `"Kore"`, `"aura-2-thalia-en"`). */
 	voice?: string;
-	/** Provider model (e.g. `"gpt-4o-mini-tts"`, `"tts-1"`, `"eleven_flash_v2_5"`). */
+	/** Provider model (e.g. `"gpt-4o-mini-tts"`, `"gemini-2.5-flash-preview-tts"`, `"sonic-3"`, `"eleven_flash_v2_5"`). */
 	model?: string;
-	/** API key override (defaults to `OPENAI_API_KEY` / `ELEVENLABS_API_KEY`). */
+	/** API key override (defaults to provider env var: `OPENAI_API_KEY`, `ELEVENLABS_API_KEY`, `GEMINI_API_KEY`, `CARTESIA_API_KEY`, `DEEPGRAM_API_KEY`). */
 	apiKey?: string;
-	/** Custom base URL for OpenAI-compatible servers (e.g. local Kokoro/Speaches) or ElevenLabs. */
+	/** Custom base URL (e.g. local Kokoro/Speaches server for `openai`). */
 	baseUrl?: string;
+	/** Optional language/locale hint (BCP-47 for `gemini` e.g. `"en-US"`, ISO-639-1 for `cartesia` e.g. `"en"`). */
+	language?: string;
 	/** Default speech speed multiplier (`1.0` = normal). */
 	speed?: number;
 	/** Default pitch offset in Hz (`0` = neutral). */
@@ -94,18 +105,44 @@ export function createVoiceSynthesizer(config: VoiceConfig = {}, defaultCacheDir
 				model: config.model,
 				voice: config.voice,
 			});
+		} else if (provider === "gemini") {
+			client = VoiceClient.gemini({
+				apiKey: config.apiKey,
+				baseUrl: config.baseUrl,
+				model: config.model,
+				voice: config.voice,
+				languageCode: config.language,
+			});
+		} else if (provider === "cartesia") {
+			client = VoiceClient.cartesia({
+				apiKey: config.apiKey,
+				baseUrl: config.baseUrl,
+				model: config.model,
+				voice: config.voice,
+				language: config.language,
+			});
+		} else if (provider === "deepgram") {
+			client = VoiceClient.deepgram({
+				apiKey: config.apiKey,
+				baseUrl: config.baseUrl,
+				voice: config.voice,
+			});
 		} else {
-			throw new DemoreelError(`unknown voice provider: ${String(provider)}`, "use edge, openai, or elevenlabs");
+			throw new DemoreelError(`unknown voice provider: ${String(provider)}`, `use ${VOICE_PROVIDERS.join(", ")}`);
 		}
 	} catch (e) {
 		if (e instanceof DemoreelError) throw e;
+		const envHint: Partial<Record<VoiceProviderName, string>> = {
+			openai: "OPENAI_API_KEY",
+			elevenlabs: "ELEVENLABS_API_KEY",
+			gemini: "GEMINI_API_KEY",
+			cartesia: "CARTESIA_API_KEY",
+			deepgram: "DEEPGRAM_API_KEY",
+		};
+		const envVar = envHint[provider];
 		throw new DemoreelError(
 			`failed to initialise voice provider "${provider}": ${(e as Error).message}`,
-			provider === "openai"
-				? "set OPENAI_API_KEY or switch to provider: 'edge' (free)"
-				: provider === "elevenlabs"
-					? "set ELEVENLABS_API_KEY or switch to provider: 'edge' (free)"
-					: undefined,
+			envVar ? `set ${envVar} or switch to provider: 'edge' (free)` : undefined,
 		);
 	}
 

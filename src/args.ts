@@ -44,7 +44,7 @@ export const COMMANDS: Record<string, CommandSpec> = {
 			viewport: { type: "string", value: "WxH", description: "override the scenario viewport, e.g. 1280x720" },
 			state: { type: "string", value: "FILE", description: "Playwright storageState JSON (overrides scenario.storageState)" },
 			"dry-run": { type: "boolean", description: "run the scenario fast without ffmpeg, recording, or writing files" },
-			"voice-provider": { type: "string", value: "NAME", description: "override voiceover TTS provider: edge (free) | openai | elevenlabs" },
+			"voice-provider": { type: "string", value: "NAME", description: "override voiceover TTS provider: edge (free) | openai | elevenlabs | gemini | cartesia | deepgram" },
 			voice: { type: "string", value: "ID", description: "override voiceover voice ID" },
 			"no-voice": { type: "boolean", description: "skip voiceover TTS synthesis for this run" },
 			headed: { type: "boolean", description: "show the browser while recording" },

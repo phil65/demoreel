@@ -45,6 +45,7 @@ export {
 	type SynthesizedCue,
 	type VoiceConfig,
 	type VoiceFinding,
+	VOICE_PROVIDERS,
 	type VoiceProviderName,
 	type VoiceSynthesizer,
 } from "./voice.ts";

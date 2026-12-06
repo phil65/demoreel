@@ -15,7 +15,7 @@ import { dryRunScenario, type RecordOptions, recordScenario, resolveStorageState
 import { type RenderResult, renderProject, validateProject } from "./render.ts";
 import { extractFrame, findFramesheet, reviewSheet } from "./sheet.ts";
 import type { ActionRecord } from "./types.ts";
-import { formatDryRunVoiceSummary, formatVoiceSummary, type VoiceConfig, type VoiceProviderName } from "./voice.ts";
+import { formatDryRunVoiceSummary, formatVoiceSummary, VOICE_PROVIDERS, type VoiceConfig, type VoiceProviderName } from "./voice.ts";
 import type { ZoomOptions } from "./zoom.ts";
 
 const fmt = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
@@ -70,8 +70,8 @@ async function cmdRun({ positionals, flags }: ParsedArgs) {
 		const voice: VoiceConfig = { ...scenario.voice };
 		if (flags["voice-provider"] !== undefined) {
 			const p = String(flags["voice-provider"]);
-			if (!["edge", "openai", "elevenlabs"].includes(p)) {
-				throw new UsageError("--voice-provider must be edge, openai, or elevenlabs");
+			if (!VOICE_PROVIDERS.includes(p as VoiceProviderName)) {
+				throw new UsageError(`--voice-provider must be ${VOICE_PROVIDERS.join(", ")}`);
 			}
 			voice.provider = p as VoiceProviderName;
 		}
