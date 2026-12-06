@@ -36,6 +36,7 @@ export {
 } from "./scene.ts";
 export {
 	buildVoiceVtt,
+	chunkVoiceCaptions,
 	createVoiceSynthesizer,
 	DEFAULT_VOICE_GAP_MS,
 	DEFAULT_VOICE_PAD_MS,

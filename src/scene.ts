@@ -23,6 +23,7 @@ import type {
 	ZoomHint,
 } from "./types.ts";
 import {
+	chunkVoiceCaptions,
 	createVoiceSynthesizer,
 	DEFAULT_VOICE_GAP_MS,
 	DEFAULT_VOICE_PAD_MS,
@@ -216,6 +217,12 @@ export interface BlurOptions {
 	blockSize?: number;
 	/** Extra px padding around a DOM target box (default `4`). */
 	padding?: number;
+	/**
+	 * `"auto"` (default): CSS `filter: blur(...)` on DOM elements for Gaussian blur (stays locked
+	 * through scrolling & camera zooms), OpenScreen post-process overlay for `"mosaic"` or stage rects.
+	 * Pass `"dom"` or `"overlay"` to force one explicitly.
+	 */
+	mode?: "auto" | "dom" | "overlay";
 	/** Block until `duration` elapses (ignored when `duration === "end"`, default `false`). */
 	wait?: boolean;
 	label?: string;
@@ -985,13 +992,39 @@ export class Scene {
 		let box: Box | undefined;
 		let rect: { x: number; y: number; width: number; height: number } | undefined;
 		let label = opts.label;
+		const modePref = opts.mode ?? "auto";
+		const useDom = !isStageRect && (modePref === "dom" || (modePref === "auto" && (opts.type ?? "blur") === "blur"));
 		if (isStageRect) {
 			rect = target as { x: number; y: number; width: number; height: number };
 			label ??= "blur rect";
 		} else {
-			const inspected = await this.inspect(this.locate(target as Target), target as Target);
+			const loc = this.locate(target as Target);
+			const inspected = await this.inspect(loc, target as Target);
 			box = inspected.box;
 			label ??= describeTarget(target as Target);
+			if (useDom) {
+				const intensity = Math.min(40, Math.max(2, opts.intensity ?? 14));
+				const blurPx = Math.max(2, Math.round(intensity * 0.65));
+				const restoreAfterMs = typeof endMs === "number" ? Math.max(0, endMs - startMs) : null;
+				await loc.evaluate(
+					(el, o) => {
+						const h = el as HTMLElement;
+						const prevFilter = h.style.filter;
+						const prevSelect = h.style.userSelect;
+						h.setAttribute("data-demoreel-blur", "");
+						h.style.filter = prevFilter ? `${prevFilter} blur(${o.blurPx}px)` : `blur(${o.blurPx}px)`;
+						h.style.userSelect = "none";
+						if (o.restoreAfterMs !== null) {
+							setTimeout(() => {
+								h.style.filter = prevFilter;
+								h.style.userSelect = prevSelect;
+								h.removeAttribute("data-demoreel-blur");
+							}, o.restoreAfterMs);
+						}
+					},
+					{ blurPx, restoreAfterMs },
+				);
+			}
 		}
 		this.blurs.push({
 			startMs,
@@ -1004,6 +1037,7 @@ export class Scene {
 			color: opts.color,
 			intensity: opts.intensity,
 			blockSize: opts.blockSize,
+			mode: useDom ? "dom" : "overlay",
 			label,
 		});
 		this.record({
@@ -1200,7 +1234,7 @@ export class Scene {
 
 		const captionsMode = opts.captions ?? this.voiceConfig.captions ?? "vtt";
 		if (captionsMode === "burned") {
-			this.captions.push({ text, startMs, endMs });
+			this.captions.push(...chunkVoiceCaptions(cue));
 		}
 
 		const padMs = opts.padMs ?? this.voiceConfig.padMs ?? DEFAULT_VOICE_PAD_MS;

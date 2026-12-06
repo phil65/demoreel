@@ -138,6 +138,8 @@ export interface BlurAnnotation {
 	color?: "black" | "white";
 	intensity?: number;
 	blockSize?: number;
+	/** `"dom"` = CSS blur injected on the DOM element (tracks zoom & scroll); `"overlay"` = OpenScreen post-process region. */
+	mode?: "dom" | "overlay";
 	label?: string;
 }
 

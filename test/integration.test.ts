@@ -84,6 +84,106 @@ describe.skipIf(!enabled)("integration: record + render", () => {
 	);
 });
 
+describe.skipIf(!enabled)("integration: annotations + voice mux render", () => {
+	function makeSineWav(durationSec = 0.6, sampleRate = 24000): Buffer {
+		const numSamples = Math.round(durationSec * sampleRate);
+		const dataSize = numSamples * 2;
+		const buf = Buffer.alloc(44 + dataSize);
+		buf.write("RIFF", 0);
+		buf.writeUInt32LE(36 + dataSize, 4);
+		buf.write("WAVE", 8);
+		buf.write("fmt ", 12);
+		buf.writeUInt32LE(16, 16);
+		buf.writeUInt16LE(1, 20);
+		buf.writeUInt16LE(1, 22);
+		buf.writeUInt32LE(sampleRate, 24);
+		buf.writeUInt32LE(sampleRate * 2, 28);
+		buf.writeUInt16LE(2, 32);
+		buf.writeUInt16LE(16, 34);
+		buf.write("data", 36);
+		buf.writeUInt32LE(dataSize, 40);
+		for (let i = 0; i < numSamples; i++) {
+			const sample = Math.round(Math.sin((2 * Math.PI * 440 * i) / sampleRate) * 12000);
+			buf.writeInt16LE(sample, 44 + i * 2);
+		}
+		return buf;
+	}
+
+	it.skipIf(!render)(
+		"renders blur/redact, mosaic, arrow, image/watermark, animated caption, and muxes AAC voice + VTT",
+		async () => {
+			const out = fs.mkdtempSync(path.join(os.tmpdir(), "demoreel-ann-"));
+			const tinyPng =
+				"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+			const scenarioFile = path.join(import.meta.dirname, "fixtures/tiny.scenario.ts");
+			const scenario = defineScenario({
+				name: "annotations-smoke",
+				serve: "../../examples/demo-app",
+				viewport: { width: 640, height: 360 },
+				look: {
+					showBlur: true,
+					captionAnimation: "fade",
+					watermark: { src: tinyPng, position: "bottom-right", width: 8, height: 8 },
+				},
+				async run(scene, { baseUrl }) {
+					await scene.goto(`${baseUrl}/`);
+					await scene.redact("h1");
+					await scene.blur({ x: 8, y: 12, width: 20, height: 10 }, { type: "mosaic", duration: 1000 });
+					await scene.caption("Animated caption", { duration: 1200, animation: "rise" });
+					await scene.arrow("#add", { direction: "down-left", duration: 1200 });
+					await scene.image(tinyPng, { x: 75, y: 10, width: 12, height: 12, duration: 1200 });
+					await scene.click("#add");
+					await scene.pause(500);
+				},
+			});
+
+			const rec = await recordScenario(scenario, { outDir: out, scenarioFile });
+			expect(rec.marks.regions.map((r) => r.kind)).toEqual(expect.arrayContaining(["blur", "arrow", "image"]));
+			const v = await validateProject(rec.projectPath);
+			expect(v.valid).toBe(true);
+			expect(v.changedByNormalize).toEqual([]);
+
+			// Inject a synthetic voice cue + wav into timeline.json to verify real ffmpeg AAC mux + .vtt
+			const voiceDir = path.join(out, "voice");
+			fs.mkdirSync(voiceDir, { recursive: true });
+			fs.writeFileSync(path.join(voiceDir, "cue-01.wav"), makeSineWav(0.6));
+			const tl = JSON.parse(fs.readFileSync(rec.timelinePath, "utf8"));
+			tl.voiceCues = [
+				{
+					id: "cue-01",
+					text: "Synthetic voiceover check.",
+					startMs: 200,
+					endMs: 800,
+					durationMs: 600,
+					audioFile: "voice/cue-01.wav",
+					timings: [
+						{ text: "Synthetic", offsetMs: 0, durationMs: 200, estimated: false },
+						{ text: "voiceover", offsetMs: 200, durationMs: 200, estimated: false },
+						{ text: "check.", offsetMs: 400, durationMs: 200, estimated: false },
+					],
+				},
+			];
+			fs.writeFileSync(rec.timelinePath, JSON.stringify(tl, null, 1));
+
+			const r = await renderProject({ projectPath: rec.projectPath, quality: "source", frameRate: 30, log: () => {} });
+			expect(r.audioMuxed).toBe(true);
+			expect(r.vttPath && fs.existsSync(r.vttPath)).toBe(true);
+			expect(fs.readFileSync(r.vttPath!, "utf8")).toContain("Synthetic voiceover check.");
+
+			const probe = spawnSync(
+				"ffprobe",
+				["-v", "error", "-show_entries", "stream=codec_type,codec_name", "-of", "json", r.outputPath],
+				{ encoding: "utf8" },
+			);
+			expect(probe.status).toBe(0);
+			const streams = JSON.parse(probe.stdout).streams as Array<{ codec_type: string; codec_name: string }>;
+			expect(streams.some((s) => s.codec_type === "video")).toBe(true);
+			expect(streams.some((s) => s.codec_type === "audio" && s.codec_name === "aac")).toBe(true);
+		},
+		600_000,
+	);
+});
+
 describe.skipIf(!enabled)("integration: dry run", () => {
 	it("dry-runs examples/local-demo.ts quickly and exposes the page in atEnd", async () => {
 		const file = path.join(import.meta.dirname, "..", "examples", "local-demo.ts");

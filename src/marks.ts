@@ -6,10 +6,33 @@
  * so `framesheet inspect out.mp4 --marks marks.json` draws them where they appear.
  */
 import { sourceToOutputMs } from "./idle.ts";
-import { clipUnit, DEPTH_SCALES, type NormRect, type StageLayout, boxToStage, clampFocus, toStage } from "./layout.ts";
-import { captionRect, type LookOptions } from "./project.ts";
-import type { ActionRecord, Caption, SpeedRegion, TrimRegion, Viewport, VoiceCue, ZoomRegion } from "./types.ts";
+import {
+	applyCamera,
+	boxToStage,
+	cameraAt,
+	clipUnit,
+	DEPTH_SCALES,
+	type NormRect,
+	type StageLayout,
+	toStage,
+	zoomProgress,
+} from "./layout.ts";
+import { arrowRectForTarget, captionRect, type LookOptions } from "./project.ts";
+import type {
+	ActionRecord,
+	ArrowAnnotation,
+	BlurAnnotation,
+	Caption,
+	ImageAnnotation,
+	SpeedRegion,
+	TrimRegion,
+	Viewport,
+	VoiceCue,
+	ZoomRegion,
+} from "./types.ts";
 import { normalizeDepth } from "./zoom.ts";
+
+export { applyCamera, cameraAt, zoomProgress };
 
 export interface MarkPoint {
 	t: number;
@@ -47,12 +70,15 @@ export interface MarksInput {
 	durationMs: number;
 	actions: ActionRecord[];
 	captions: Caption[];
+	blurs?: BlurAnnotation[];
+	arrows?: ArrowAnnotation[];
+	images?: ImageAnnotation[];
 	voiceCues?: VoiceCue[];
 	zoomRegions: ZoomRegion[];
 	trimRegions?: TrimRegion[];
 	speedRegions?: SpeedRegion[];
 	layout: StageLayout;
-	look: Pick<LookOptions, "captionPosition">;
+	look: Pick<LookOptions, "captionPosition" | "watermark">;
 }
 
 export interface TargetRect {
@@ -68,7 +94,7 @@ export interface TargetRect {
 export function targetRects(input: Pick<MarksInput, "actions" | "viewport" | "layout" | "zoomRegions">): TargetRect[] {
 	const out: TargetRect[] = [];
 	for (const a of input.actions) {
-		if (!a.box || a.kind === "zoom") continue;
+		if (!a.box || a.kind === "zoom" || a.kind === "blur" || a.kind === "arrow" || a.kind === "image") continue;
 		// Sample the camera once the cursor has landed (zoom is then (nearly) complete).
 		const t = Math.min(a.endMs, a.arriveMs + 300);
 		const rect = clipUnit(applyCamera(boxToStage(input.layout, input.viewport, a.box), input.zoomRegions, t));
@@ -96,45 +122,6 @@ export function placeCaptions(captions: Caption[], targets: TargetRect[], positi
 		const bottom = cost("bottom");
 		return { ...c, position: bottom > 0 && cost("top") < bottom ? "top" : "bottom" };
 	});
-}
-
-const ZOOM_IN_BEFORE_MS = 1022;
-const ZOOM_IN_AFTER_MS = 500;
-const ZOOM_OUT_MS = 1016;
-const smooth = (x: number) => {
-	const t = Math.min(1, Math.max(0, x));
-	return t * t * (3 - 2 * t);
-};
-
-/** Approximate zoom progress (0-1) of a region at recording time t. */
-export function zoomProgress(r: ZoomRegion, t: number): number {
-	const inStart = r.startMs - ZOOM_IN_BEFORE_MS;
-	if (t <= inStart || t >= r.endMs + ZOOM_OUT_MS) return 0;
-	if (t < r.startMs + ZOOM_IN_AFTER_MS) return smooth((t - inStart) / (ZOOM_IN_BEFORE_MS + ZOOM_IN_AFTER_MS));
-	if (t <= r.endMs) return 1;
-	return 1 - smooth((t - r.endMs) / ZOOM_OUT_MS);
-}
-
-/** The camera at time t: the dominant zoom region and its progress. */
-export function cameraAt(regions: ZoomRegion[], t: number) {
-	let best: { region: ZoomRegion; p: number } | null = null;
-	for (const r of regions) {
-		const p = zoomProgress(r, t);
-		if (p > 0 && (!best || p > best.p)) best = { region: r, p };
-	}
-	return best;
-}
-
-/** Stage rect -> output-frame rect under the camera at time t (OpenScreen computeZoomTransform). */
-export function applyCamera(rect: NormRect, regions: ZoomRegion[], t: number): NormRect {
-	const cam = cameraAt(regions, t);
-	if (!cam) return rect;
-	const s = DEPTH_SCALES[normalizeDepth(cam.region.depth)];
-	const f = clampFocus(cam.region.focus, s);
-	const scale = 1 + (s - 1) * cam.p;
-	const ox = (0.5 - f.cx * s) * cam.p;
-	const oy = (0.5 - f.cy * s) * cam.p;
-	return { x: rect.x * scale + ox, y: rect.y * scale + oy, w: rect.w * scale, h: rect.h * scale };
 }
 
 const r4 = (v: number) => Math.round(v * 10000) / 10000;
@@ -198,6 +185,76 @@ export function buildMarks(input: MarksInput): Marks {
 			end: Math.max(start, Math.min(endS, out(v.endMs))),
 			label: `${v.id}: ${v.text}`,
 			kind: "voice",
+		});
+	}
+
+	for (const b of input.blurs ?? []) {
+		const bEndMs = b.endMs === "end" ? input.durationMs : b.endMs;
+		const start = out(b.startMs);
+		const sampleT = Math.min(bEndMs, b.startMs + Math.min(350, (bEndMs - b.startMs) / 2));
+		let rect: NormRect | null = null;
+		if (b.rect) {
+			rect = clipUnit({ x: b.rect.x / 100, y: b.rect.y / 100, w: b.rect.width / 100, h: b.rect.height / 100 });
+		} else if (b.box) {
+			const pad = b.padding ?? 4;
+			const padded = {
+				x: Math.max(0, b.box.x - pad),
+				y: Math.max(0, b.box.y - pad),
+				width: b.box.width + pad * 2,
+				height: b.box.height + pad * 2,
+			};
+			rect = clipUnit(applyCamera(boxToStage(layout, vp, padded), zr, sampleT));
+		}
+		marks.regions.push({
+			start,
+			end: Math.max(start, Math.min(endS, out(bEndMs))),
+			...(box(rect) ?? {}),
+			label: b.label ?? "blur",
+			kind: "blur",
+		});
+	}
+
+	for (const a of input.arrows ?? []) {
+		const start = out(a.startMs);
+		const sizePct = Math.min(40, Math.max(3, a.size ?? 9));
+		let rect: NormRect | null = null;
+		if (a.rect) {
+			rect = clipUnit({ x: a.rect.x / 100, y: a.rect.y / 100, w: a.rect.width / 100, h: a.rect.height / 100 });
+		} else if (a.box) {
+			const sampleT = Math.min(a.endMs, a.startMs + Math.min(350, (a.endMs - a.startMs) / 2));
+			const stage = applyCamera(boxToStage(layout, vp, a.box), zr, sampleT);
+			const r = arrowRectForTarget(stage, a.direction, sizePct);
+			rect = clipUnit({ x: r.x / 100, y: r.y / 100, w: r.width / 100, h: r.height / 100 });
+		}
+		marks.regions.push({
+			start,
+			end: Math.max(start, Math.min(endS, out(a.endMs))),
+			...(box(rect) ?? {}),
+			label: a.label ?? `arrow ${a.direction}`,
+			kind: "arrow",
+		});
+	}
+
+	const imageList: ImageAnnotation[] = [...(input.images ?? [])];
+	if (input.look.watermark) {
+		const wm = input.look.watermark;
+		const w = wm.width ?? 10;
+		const h = wm.height ?? 8;
+		const pos = wm.position ?? "bottom-right";
+		const x = typeof pos === "object" ? pos.x : pos.endsWith("left") ? 2.5 : 97.5 - w;
+		const y = typeof pos === "object" ? pos.y : pos.startsWith("top") ? 2.5 : 97.5 - h;
+		imageList.push({ startMs: 0, endMs: "end", src: wm.src, x, y, width: w, height: h, label: "watermark" });
+	}
+	for (const img of imageList) {
+		const imgEndMs = img.endMs === "end" ? input.durationMs : img.endMs;
+		const start = out(img.startMs);
+		const rect = clipUnit({ x: img.x / 100, y: img.y / 100, w: img.width / 100, h: img.height / 100 });
+		marks.regions.push({
+			start,
+			end: Math.max(start, Math.min(endS, out(imgEndMs))),
+			...(box(rect) ?? {}),
+			label: img.label ?? "image",
+			kind: "image",
 		});
 	}
 

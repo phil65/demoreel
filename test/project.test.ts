@@ -197,4 +197,55 @@ describe("OpenScreen blur, arrow, image/watermark, captionAnimation, showBlur, a
 		expect(v.valid).toBe(true);
 		expect(v.changedByNormalize).toEqual([]);
 	});
+
+	it("skips DOM-blurred regions in OpenScreen overlay list and camera-projects zoomed arrows", async () => {
+		const { buildMarks } = await import("../src/marks.ts");
+		const { stageLayout } = await import("../src/layout.ts");
+		const vp = { width: 1280, height: 720 };
+		const box = { x: 960, y: 120, width: 120, height: 40 };
+		const zoomRegions = [{ id: "zoom-1", startMs: 0, endMs: 4000, depth: 3 as const, focus: { cx: 0.75, cy: 0.25 } }];
+
+		const unzoomed = buildProject({
+			videoPath: "/tmp/in.mp4",
+			viewport: vp,
+			durationMs: 5000,
+			zoomRegions: [],
+			captions: [],
+			blurs: [{ startMs: 0, endMs: "end", box, mode: "dom", label: "api key" }],
+			arrows: [{ startMs: 500, endMs: 2500, box, direction: "down-right", label: "deploy" }],
+		});
+		const zoomed = buildProject({
+			videoPath: "/tmp/in.mp4",
+			viewport: vp,
+			durationMs: 5000,
+			zoomRegions,
+			captions: [],
+			blurs: [{ startMs: 0, endMs: "end", box, mode: "dom", label: "api key" }],
+			arrows: [{ startMs: 500, endMs: 2500, box, direction: "down-right", label: "deploy" }],
+		});
+
+		// DOM blur is baked into the recording pixels, so OpenScreen should NOT get a duplicate overlay.
+		expect(zoomed.editor.annotationRegions.filter((a) => a.type === "blur")).toHaveLength(0);
+		const arrowUnzoomed = unzoomed.editor.annotationRegions.find((a) => a.type === "figure");
+		const arrowZoomed = zoomed.editor.annotationRegions.find((a) => a.type === "figure");
+		expect(arrowUnzoomed).toBeTruthy();
+		expect(arrowZoomed).toBeTruthy();
+		// When zoomed in on (0.75, 0.25), the target moves toward the centre of the frame, shifting the arrow position.
+		expect(arrowZoomed!.position.x).not.toBeCloseTo(arrowUnzoomed!.position.x, 0);
+
+		const marks = buildMarks({
+			viewport: vp,
+			durationMs: 5000,
+			actions: [{ kind: "blur", startMs: 0, arriveMs: 0, endMs: 0, box, label: "api key" }],
+			captions: [],
+			blurs: [{ startMs: 0, endMs: "end", box, mode: "dom", label: "api key" }],
+			arrows: [{ startMs: 500, endMs: 2500, box, direction: "down-right", label: "deploy" }],
+			images: [{ startMs: 1000, endMs: 3000, src: "data:image/png;base64,AA==", x: 70, y: 10, width: 15, height: 10, label: "badge" }],
+			zoomRegions,
+			layout: stageLayout(vp, DEFAULT_LOOK),
+			look: DEFAULT_LOOK,
+		});
+		expect(marks.regions.map((r) => r.kind)).toEqual(expect.arrayContaining(["blur", "arrow", "image"]));
+		expect(marks.regions.filter((r) => r.kind === "target")).toHaveLength(0);
+	});
 });

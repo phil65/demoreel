@@ -7,7 +7,7 @@ import path from "node:path";
 import { VoiceClient } from "@phil65/anyvoice";
 import { DemoreelError, ffmpegBin, run } from "./env.ts";
 import { sourceToOutputMs } from "./idle.ts";
-import type { SpeedRegion, TrimRegion, VoiceCue, WordTiming } from "./types.ts";
+import type { Caption, CaptionAnimation, SpeedRegion, TrimRegion, VoiceCue, WordTiming } from "./types.ts";
 
 export type VoiceProviderName = "edge" | "openai" | "elevenlabs" | "gemini" | "cartesia" | "deepgram";
 
@@ -237,6 +237,40 @@ export function buildVoiceVtt(
 		}
 	}
 	return lines.join("\n");
+}
+
+/**
+ * Splits a spoken `VoiceCue` into balanced, word-timed burned-in `Caption` chunks
+ * so longer narrations never overflow or wrap awkwardly on screen. Short cues
+ * (`<= maxWords` words or without word timings) stay as a single caption.
+ */
+export function chunkVoiceCaptions(
+	cue: VoiceCue,
+	opts: { maxWords?: number; animation?: CaptionAnimation } = {},
+): Caption[] {
+	const maxWords = Math.max(1, opts.maxWords ?? 7);
+	const anim = opts.animation ? { animation: opts.animation } : {};
+	const text = cue.text.trim();
+	if (!text) return [];
+	if (cue.timings.length <= maxWords || cue.timings.length === 0) {
+		return [{ text, startMs: cue.startMs, endMs: cue.endMs, ...anim }];
+	}
+	const numChunks = Math.ceil(cue.timings.length / maxWords);
+	const perChunk = Math.ceil(cue.timings.length / numChunks);
+	const out: Caption[] = [];
+	for (let i = 0; i < cue.timings.length; i += perChunk) {
+		const group = cue.timings.slice(i, i + perChunk);
+		const nextGroup = cue.timings[i + perChunk];
+		const first = group[0];
+		const last = group[group.length - 1];
+		const startMs = Math.round(cue.startMs + first.offsetMs);
+		const naturalEnd = Math.round(cue.startMs + last.offsetMs + last.durationMs);
+		const endMs = nextGroup
+			? Math.max(startMs + 200, Math.min(cue.endMs, Math.round(cue.startMs + nextGroup.offsetMs)))
+			: Math.max(startMs + 200, cue.endMs, naturalEnd);
+		out.push({ text: group.map((w) => w.text).join(" "), startMs, endMs, ...anim });
+	}
+	return out;
 }
 
 /**

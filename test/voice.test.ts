@@ -10,6 +10,7 @@ import { Scene } from "../src/scene.ts";
 import type { VoiceCue } from "../src/types.ts";
 import {
 	buildVoiceVtt,
+	chunkVoiceCaptions,
 	findWordTiming,
 	formatVoiceSummary,
 	lintVoiceCues,
@@ -158,6 +159,39 @@ describe("voice utilities", () => {
 		const summary = formatVoiceSummary(cues, 6500);
 		expect(summary).toContain("Voiceover: 2 cues");
 		expect(summary).toContain("voice-overlap");
+	});
+
+	it("chunkVoiceCaptions splits long cues into balanced word-timed captions and leaves short ones whole", () => {
+		const shortCue: VoiceCue = {
+			id: "cue-01",
+			text: "Click deploy now.",
+			startMs: 1000,
+			endMs: 2200,
+			durationMs: 1200,
+			audioFile: "voice/cue-01.wav",
+			timings: [
+				{ text: "Click", offsetMs: 0, durationMs: 300, estimated: false },
+				{ text: "deploy", offsetMs: 350, durationMs: 400, estimated: false },
+				{ text: "now.", offsetMs: 800, durationMs: 350, estimated: false },
+			],
+		};
+		expect(chunkVoiceCaptions(shortCue)).toEqual([{ text: "Click deploy now.", startMs: 1000, endMs: 2200 }]);
+
+		const words = ["Open", "the", "settings", "drawer,", "paste", "your", "API", "key,", "and", "click", "Save", "now."];
+		const longCue: VoiceCue = {
+			id: "cue-02",
+			text: words.join(" "),
+			startMs: 2000,
+			endMs: 6800,
+			durationMs: 4800,
+			audioFile: "voice/cue-02.wav",
+			timings: words.map((text, idx) => ({ text, offsetMs: idx * 380, durationMs: 320, estimated: false })),
+		};
+		const chunks = chunkVoiceCaptions(longCue, { maxWords: 7 });
+		// 12 words -> 2 balanced chunks of 6 words each (no awkward 7 + 5 or orphan 1-word tail)
+		expect(chunks).toHaveLength(2);
+		expect(chunks[0]).toEqual({ text: "Open the settings drawer, paste your", startMs: 2000, endMs: 4280 });
+		expect(chunks[1]).toEqual({ text: "API key, and click Save now.", startMs: 4280, endMs: 6800 });
 	});
 });
 

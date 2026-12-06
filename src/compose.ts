@@ -171,12 +171,15 @@ export function compose(input: ComposeInput, opts: { keepProjectFrom?: string } 
 		durationMs: input.durationMs,
 		actions: input.actions,
 		captions,
+		blurs: input.blurs,
+		arrows: input.arrows,
+		images: resolvedImages,
 		voiceCues,
 		zoomRegions,
 		trimRegions,
 		speedRegions,
 		layout,
-		look,
+		look: resolvedLook,
 	});
 	const marksPath = path.join(input.outDir, "marks.json");
 	fs.writeFileSync(marksPath, JSON.stringify(marks, null, 1));

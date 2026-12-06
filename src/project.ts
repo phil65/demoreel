@@ -5,7 +5,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { boxToStage, stageLayout, type StageLayout } from "./layout.ts";
+import { applyCamera, boxToStage, stageLayout, type StageLayout } from "./layout.ts";
 import type {
 	ActionRecord,
 	ArrowAnnotation,
@@ -259,13 +259,15 @@ const DEFAULT_BLUR_FREEHAND_POINTS = [
 	{ x: 8, y: 58 },
 ];
 
-/** Converts recorded `BlurAnnotation`s into OpenScreen `type: "blur"` regions. */
+/** Converts recorded `BlurAnnotation`s into OpenScreen `type: "blur"` regions (skipping DOM-blurred elements). */
 export function blurAnnotations(
 	blurs: BlurAnnotation[],
-	opts: { viewport: Viewport; layout: StageLayout; durationMs: number; startZIndex?: number },
+	opts: { viewport: Viewport; layout: StageLayout; durationMs: number; zoomRegions?: ZoomRegion[]; startZIndex?: number },
 ) {
 	const z0 = opts.startZIndex ?? 1;
-	return blurs.map((b, i) => {
+	const overlayBlurs = blurs.filter((b) => b.mode !== "dom");
+	return overlayBlurs.map((b, i) => {
+		const endMs = b.endMs === "end" ? Math.max(b.startMs + 100, opts.durationMs) : b.endMs;
 		let x: number;
 		let y: number;
 		let width: number;
@@ -280,7 +282,9 @@ export function blurAnnotations(
 				width: b.box.width + pad * 2,
 				height: b.box.height + pad * 2,
 			};
-			const stage = boxToStage(opts.layout, opts.viewport, padded);
+			const rawStage = boxToStage(opts.layout, opts.viewport, padded);
+			const sampleT = Math.min(endMs, b.startMs + Math.min(350, (endMs - b.startMs) / 2));
+			const stage = opts.zoomRegions?.length ? applyCamera(rawStage, opts.zoomRegions, sampleT) : rawStage;
 			x = stage.x * 100;
 			y = stage.y * 100;
 			width = stage.w * 100;
@@ -291,7 +295,6 @@ export function blurAnnotations(
 			width = 20;
 			height = 10;
 		}
-		const endMs = b.endMs === "end" ? Math.max(b.startMs + 100, opts.durationMs) : b.endMs;
 		return {
 			id: `blur-${i + 1}`,
 			startMs: Math.round(b.startMs),
@@ -315,7 +318,7 @@ export function blurAnnotations(
 }
 
 /** Places a directional arrow box just outside a target rect pointing toward it. */
-function arrowRectForTarget(stage: { x: number; y: number; w: number; h: number }, dir: ArrowDirection, sizePct: number) {
+export function arrowRectForTarget(stage: { x: number; y: number; w: number; h: number }, dir: ArrowDirection, sizePct: number) {
 	const tx = stage.x * 100;
 	const ty = stage.y * 100;
 	const tw = stage.w * 100;
@@ -347,19 +350,25 @@ function arrowRectForTarget(stage: { x: number; y: number; w: number; h: number 
 	return { x: clampPct(x, 0, 100 - w), y: clampPct(y, 0, 100 - h), width: w, height: h };
 }
 
-/** Converts recorded `ArrowAnnotation`s into OpenScreen `type: "figure"` arrow regions. */
+/** Converts recorded `ArrowAnnotation`s into OpenScreen `type: "figure"` arrow regions (camera-projected). */
 export function arrowAnnotations(
 	arrows: ArrowAnnotation[],
-	opts: { viewport: Viewport; layout: StageLayout; startZIndex?: number },
+	opts: { viewport: Viewport; layout: StageLayout; zoomRegions?: ZoomRegion[]; startZIndex?: number },
 ) {
 	const z0 = opts.startZIndex ?? 1;
 	return arrows.map((a, i) => {
 		const sizePct = Math.min(40, Math.max(3, a.size ?? 9));
-		const rect = a.rect
-			? a.rect
-			: a.box
-				? arrowRectForTarget(boxToStage(opts.layout, opts.viewport, a.box), a.direction, sizePct)
-				: { x: 45, y: 45, width: sizePct, height: sizePct };
+		let rect: { x: number; y: number; width: number; height: number };
+		if (a.rect) {
+			rect = a.rect;
+		} else if (a.box) {
+			const rawStage = boxToStage(opts.layout, opts.viewport, a.box);
+			const sampleT = Math.min(a.endMs, a.startMs + Math.min(350, (a.endMs - a.startMs) / 2));
+			const stage = opts.zoomRegions?.length ? applyCamera(rawStage, opts.zoomRegions, sampleT) : rawStage;
+			rect = arrowRectForTarget(stage, a.direction, sizePct);
+		} else {
+			rect = { x: 45, y: 45, width: sizePct, height: sizePct };
+		}
 		return {
 			id: `arrow-${i + 1}`,
 			startMs: Math.round(a.startMs),
@@ -464,11 +473,11 @@ export function buildProject(opts: BuildProjectOptions) {
 	const durationMs = opts.durationMs ?? Math.max(1000, ...opts.captions.map((c) => c.endMs), ...(opts.actions ?? []).map((a) => a.endMs));
 
 	let z = 1;
-	const blurs = blurAnnotations(opts.blurs ?? [], { viewport, layout, durationMs, startZIndex: z });
+	const blurs = blurAnnotations(opts.blurs ?? [], { viewport, layout, durationMs, zoomRegions: opts.zoomRegions, startZIndex: z });
 	z += blurs.length;
 	const images = imageAnnotations(opts.images ?? [], { durationMs, baseDir: opts.baseDir, watermark: look.watermark, startZIndex: z });
 	z += images.length;
-	const arrows = arrowAnnotations(opts.arrows ?? [], { viewport, layout, startZIndex: z });
+	const arrows = arrowAnnotations(opts.arrows ?? [], { viewport, layout, zoomRegions: opts.zoomRegions, startZIndex: z });
 	z += arrows.length;
 	const captions = captionAnnotations(opts.captions, look, z);
 	z += captions.length;
