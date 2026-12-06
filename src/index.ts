@@ -52,7 +52,8 @@ export { buildMarks, type Marks, type MarkPoint, type MarkRegion, type MarkSpan,
 export { stageLayout, type StageLayout } from "./layout.ts";
 export { compose, rezoom, readTimeline, type Timeline, TIMELINE_VERSION } from "./compose.ts";
 export { type CursorStyle, type RenderOptions, type RenderResult, renderProject, type ValidationResult, validateProject } from "./render.ts";
-export { contactSheet, findFramesheet, reviewSheet, type SheetOptions, type SheetResult } from "./sheet.ts";
+export { contactSheet, extractFrame, findFramesheet, reviewSheet, type SheetOptions, type SheetResult } from "./sheet.ts";
+export { createMcpServer, runMcpServer } from "./mcp.ts";
 export { DemoreelError, detectGpu, type GpuMode, type GpuProbe } from "./env.ts";
 export { loadScenario } from "./load.ts";
 export type * from "./types.ts";

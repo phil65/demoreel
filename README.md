@@ -61,18 +61,21 @@ npx demoreel doctor                  # checks Chromium, ffmpeg, GPU, framesheet
 
 ```
 demoreel run <scenario.ts|js>     record, write project, render MP4, contact sheet
-    --out DIR  --no-render  --dry-run  --state FILE  --fps 30  --quality medium|good|source
+    --out DIR  --no-render  --gif  --dry-run  --state FILE  --fps 30  --quality medium|good|source
     --[no-]gpu  --trim-idle  --speed 1.5  --viewport 1280x720  --headed  -n 12  --framesheet auto|off
 demoreel inspect <url|scenario>   ARIA snapshot (+ optional --screenshot) of a page or scenario end state
     --screenshot FILE  --state FILE  --viewport 1280x800  --headed
 demoreel login <url>              sign in in headed Chromium and save storageState (default .demoreel/auth.json)
     --state FILE  --viewport 1280x800
 demoreel render <project.openscreen> [--out FILE.mp4 --fps --quality --[no-]gpu]
-demoreel rezoom <outdir>          re-derive zooms / idle cuts / marks from timeline.json
+demoreel rezoom <outdir>          re-derive zooms / idle cuts / keycaps / marks from timeline.json
     --max-depth 4  --lead 350  --hold 800  --no-auto-zoom  --options JSON
-    --trim-idle  --idle-options '{"minMs":1500,"keepMs":600,"mode":"speed"}'  --render
+    --trim-idle  --idle-options '{"minMs":1500,"keepMs":600,"mode":"speed"}'  --show-keys  --render
 demoreel validate <project>       OpenScreen's validateProjectData / normalizeProjectEditor
 demoreel sheet <video|outdir>     framesheet inspect --marks marks.json, else ffmpeg tiles
+demoreel frame <video|outdir> <sec> [--out FILE.png]  extract one full-res PNG frame for review
+demoreel gif <video|outdir>       [--out FILE.gif --width 960 --fps 12]  two-pass palette README GIF
+demoreel mcp                      start the official MCP server over stdio
 demoreel init [dir] [--url URL] [--js]   scaffold a scenario (+ a demo app to record)
 demoreel doctor                   environment check
 ```
@@ -94,15 +97,17 @@ Each run writes into `out/<name>/`:
 | --- | --- |
 | `goto(url)` | navigate (the first call starts the recording) |
 | `click(target, { zoom, label, navigates })` | eased cursor travel, aim, click; zooms by default |
+| `select(target, value, { zoom, label })` | move to a `<select>` and pick an option cleanly |
+| `drag(from, to \| { dx, dy }, { duration, zoom })` | 60 Hz cursor-tracked drag (3D canvases, sliders, drag-and-drop) |
 | `type(target, text, { clear, zoom })` | click into a field and type with human-ish timing |
 | `hover(target, { dwell, zoom })` | move there and rest (no zoom unless asked) |
 | `moveTo(target \| {x, y})` | move the cursor, nothing else |
 | `scroll(target \| { by: px })` | smooth scroll (the page's or the target's scroll container) |
-| `press(key)` | keyboard shortcut, Playwright syntax |
+| `press(key, { show, duration })` | keyboard shortcut (Playwright syntax); optional keycap HUD pill |
 | `pause(ms)` | wait |
 | `caption(text, { duration, wait })` | caption overlay (an OpenScreen text annotation, sharp at any zoom) |
-| `zoom(target, { depth, duration, context, wait })` | explicit zoom that overrides automatic ones in its window |
-| `highlight(target, { duration, color, zoom })` | outline drawn into the page around an element |
+| `zoom(target, { depth, duration, context, wait })` | explicit zoom (integer tier `1..6`: 1.25x..5x) overriding auto zooms |
+| `highlight(target, { duration, color, dim, badge, zoom })` | outline with optional spotlight dim backdrop and callout badge |
 
 `target` is a structured accessibility-first spec (`{ role, name?, exact?, nth? }`,
 `{ label, exact?, nth? }`, `{ placeholder, exact?, nth? }`, `{ text, exact?, nth? }`,
@@ -116,11 +121,13 @@ up), `serve` (static dir served at `ctx.baseUrl`), `storageState` (Playwright st
 JSON, relative to the scenario file), `colorScheme`, `seed`, `pacing`
 (`speed`, `beforeAction`, `afterClick`, `typeDelay`, ...), `zoom` (see below), `look`
 (`wallpaper`, `padding`, `borderRadius`, `shadowIntensity`, `aspectRatio`,
-`captionPosition`), `trimIdle`.
+`captionPosition`, `showKeys`), `cursor` (`size`, `clickBounce`, `smoothing`, `motionBlur`,
+`show`), `clickRipple`, `trimIdle` (`true` or `{ minMs, keepMs, mode, speed, ignoreFrames }`).
 
 Library: `recordScenario`, `dryRunScenario`, `resolveStorageState`, `deriveZoomRegions`,
 `deriveIdleRegions`, `buildProject`, `buildCursorData`, `buildMarks`, `renderProject`,
-`validateProject`, `rezoom`, `reviewSheet`, all typed (`dist/index.d.ts`).
+`validateProject`, `rezoom`, `reviewSheet`, `extractFrame`, `exportGif`, `createMcpServer`,
+all typed (`dist/index.d.ts`).
 
 ### Inspect before you script
 
@@ -182,14 +189,42 @@ to the scenario file; `--state` overrides it relative to cwd). Add `.demoreel/` 
 - **Captions** sit at the bottom unless that would cover a target active at the time; then
   they move to the top (`look.captionPosition: "auto"`, or force `"top"` / `"bottom"`).
 
-## Agent loop
+## Agent loop & MCP server
 
 `timeline.json` + `marks.json` make the output checkable without watching the video:
 `demoreel sheet out/<name>` runs `framesheet inspect <video> --marks marks.json` (framesheet
 on PATH, in `node_modules`, or via `uvx framesheet`) which draws clicks, targets, zooms and
-captions onto the tiles and flags e.g. captions covering a target. Iterate with
-`demoreel rezoom` (no re-recording) and `demoreel render`. A Claude Code skill for this loop
-is in [docs/skill.md](docs/skill.md).
+captions onto the tiles and flags e.g. captions covering a target. Use `demoreel frame out/<name> 12.5`
+to pull a single full-resolution PNG when inspecting dense UI, and iterate with `demoreel rezoom`
+(no re-recording) and `demoreel render`.
+
+### MCP server (Claude Desktop, Cursor, Antigravity, Contexter, etc.)
+
+demoreel ships an official MCP server (`@modelcontextprotocol/server`) over stdio that returns
+inline PNG screenshots, contact sheets, and full-res frames plus live render progress notifications:
+
+```json
+{
+  "mcpServers": {
+    "demoreel": {
+      "command": "npx",
+      "args": ["-y", "@phil65/demoreel", "mcp"]
+    }
+  }
+}
+```
+
+Tools exposed: `doctor`, `inspect_page`, `dry_run_scenario`, `run_scenario`, `rezoom`,
+`inspect_frame`, and `export_gif`.
+
+### Agent skill
+
+Install the bundled skill ([skills/demoreel/SKILL.md](skills/demoreel/SKILL.md)) into Claude Code,
+Cursor, Codex, or Antigravity:
+
+```bash
+npx skills add phil65/demoreel
+```
 
 ## Limitations
 

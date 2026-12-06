@@ -28,15 +28,17 @@ export default defineScenario({
 	name: "checkout",
 	viewport: { width: 1920, height: 1080 },
 	cssZoom: 1.5,            // only for pages whose layout you control; crisper text
-	// trimIdle: true,       // cut dead time
+	// trimIdle: true,       // cut dead time ({ ignoreFrames: true } for WebGL / rAF / spinner apps)
 	async run(scene) {
 		await scene.goto("http://localhost:3000/");
 		await scene.caption("Pay in two clicks", { duration: 2800 });
 		await scene.click({ role: "button", name: "Add to cart" });
+		await scene.select({ label: "Plan" }, "pro");
+		await scene.drag({ css: "canvas" }, { dx: 180, dy: -60 }, { duration: 1000 });
 		await scene.click("#checkout", { navigates: true });
 		await scene.type({ label: "Card number" }, "4242 4242 4242 4242");
 		await scene.zoom("#total", { depth: 3, duration: 2000, wait: true });
-		await scene.highlight(".receipt", { duration: 1800 });
+		await scene.highlight(".receipt", { duration: 1800, dim: true, badge: "Paid" });
 	},
 });
 ```
@@ -46,11 +48,37 @@ export default defineScenario({
   `exact` / `nth`): `role` and `label` specs are the most stable choice and automatically
   produce readable default labels in `timeline.json`, `marks.json` and the sheet. Give
   important actions an explicit `label` when you want a shorter or clearer name.
+- Use `scene.drag(from, toOrDelta, opts)` for sliders, 3D/WebGL canvas orbiting, and
+  drag-and-drop (it records 60 Hz cursor telemetry so OpenScreen's cursor tracks the drag;
+  raw `scene.page.mouse` does not). Use `scene.select(target, value, opts)` for `<select>`
+  dropdowns instead of clicking them.
+- Optional visual cues (all opt-in so demos stay clean):
+  - `look: { showKeys: true }` (or `{ position, durationMs }` / per-step `scene.press("Control+K", { show: true })`)
+    renders crisp shortcut keycap pills (`Ctrl + K`, `Esc`) as OpenScreen annotations (also toggleable via `demoreel rezoom --show-keys`).
+  - `clickRipple: true` (or `{ color, size, durationMs }`) adds an expanding translucent ring at each click.
+  - `scene.highlight(target, { dim: true, badge: "..." })` adds a spotlight backdrop dim and optional callout pill.
+  - `cursor: { size, clickBounce, smoothing, motionBlur, show }` tunes OpenScreen's rendered cursor per scenario.
+- `depth` is an **integer tier `1..6`**, not a raw zoom multiplier:
+  `1 = 1.25x`, `2 = 1.5x`, `3 = 1.8x`, `4 = 2.2x`, `5 = 3x`, `6 = 5x`.
 - One idea per caption, 2.5-3.5 s each; start the caption before the action it explains.
+  Stick to clean ASCII in captions/labels when possible (some `framesheet` overlay fonts
+  render emoji or em-dashes as missing glyphs).
 - Navigation clicks need `navigates: true`.
 - Name the file `*.scenario.ts` in an ESM package, `*.scenario.mts` otherwise.
 - For logged-in apps, set `storageState: "./.demoreel/auth.json"` (relative to the scenario
   file) or pass `--state .demoreel/auth.json` on the CLI.
+- **Skip slow boot/WASM spinners at frame 0**: recording starts on the first `scene.*` call.
+  To open directly on the ready UI, call `await scene.page.goto(url)` and `waitForFunction`
+  for app readiness before calling `scene.pause()` / `scene.caption()`.
+- **WebGL / Canvas / continuous-rAF apps**: `trimIdle: { minMs: 1200, keepMs: 500, ignoreFrames: true }`
+  ensures continuous background repaints or spinners do not block idle trimming of slow
+  compute/build waits.
+- **Dark UIs**: set `colorScheme: "dark"` and pair with a deep slate/indigo `look.wallpaper`
+  gradient (e.g. `linear-gradient(135deg, #0b1022 0%, #1d2d5c 52%, #3a2368 100%)`) rather than
+  bright default gradients.
+- **AI / streaming apps**: mock only the LLM fetch/SSE boundary via `scene.page.evaluate(...)`
+  or `page.route(...)` while keeping real client-side/WASM tools live — deterministic, fast,
+  zero API cost, and authentic tool results.
 
 ## 3. Dry-run and inspect the scenario
 
@@ -70,8 +98,10 @@ broken selectors here before spending time recording.
 
 ```bash
 npx demoreel run checkout.scenario.ts --out out/checkout      # record + render + sheet
+npx demoreel run checkout.scenario.ts --gif                   # also export palette-optimised GIF
 npx demoreel run checkout.scenario.ts --no-render             # fast: record only
 npx demoreel run checkout.scenario.ts --quality medium       # cheaper drafts
+npx demoreel gif out/checkout --width 960 --fps 12            # export README GIF from existing MP4
 ```
 
 No GPU (CI, containers): software rendering is slow; draft with `--viewport 1280x720
@@ -86,6 +116,9 @@ npx demoreel sheet out/checkout -n 16     # framesheet inspect <mp4> --marks mar
 Read the printed findings, then look at `out/checkout/framesheet/sheet.png` (tiles with click
 points, target boxes, zoom spans and captions drawn on, plus a timeline). Also read
 `out/checkout/timeline.json` (actions with times and boxes, `zoomRegions`, `trimRegions`).
+For dense zoomed UI (tool cards, charts, small text), also extract a full-resolution check
+frame (`npx demoreel frame out/checkout 12.5`) — contact-sheet thumbnails can
+hide small error badges (`✕` vs `✓`), truncated text, or failed tool calls.
 
 What to look for:
 
@@ -97,13 +130,15 @@ What to look for:
   container with `data-demoreel-zoom` on it, `{ zoom: { context: 2 } }`, `{ zoom: { depth: 2 } }`,
   `{ zoom: false }`, an explicit `scene.zoom(...)`, or scenario `zoom.maxDepth`.
 - **Dead time**: tiles marked duplicate / long static stretches in the timeline, gaps between
-  actions after page loads. Fix: `trimIdle: true`, shorter `pause()`, `pacing.speed`.
+  actions after page loads, or slow typing in a small input (under 0.05% pixel change). Fix:
+  `trimIdle: true` (or `{ ignoreFrames: true }` for rAF/WebGL apps), shorter `pause()`,
+  higher `pacing.speed` / lower `pacing.typeDelay`, or a shorter typed prompt.
 - **Too fast**: actions closer than ~0.8 s, captions shorter than ~2 s, zoom regions that
   last less than ~1.5 s (they flash). Fix: `pause()`, longer `duration`, `pacing.speed` < 1.
 - **Pan/zoom ping-pong**: many short zoom regions alternating far apart. Fix: larger
   `mergeGapMs`, `maxDepth` lower, or one explicit `scene.zoom()` over the whole step.
-- **Wrong state**: a tile shows an error page, a spinner or an empty list. Fix the scenario
-  (wait for the element: `scene.hover(sel)` waits until it is visible) or the app data.
+- **Wrong state**: a tile shows an error page, a spinner, a failed tool badge, or an empty
+  list. Wait for a specific success selector (not a generic `img` or container) before moving on.
 - **Blank or black tiles** at the start/end: page not loaded at the first `goto`, or the
   ending hold is too short/long.
 

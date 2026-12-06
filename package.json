@@ -41,6 +41,7 @@
     "dist",
     "examples/local-demo.ts",
     "examples/demo-app",
+    "skills",
     "licenses",
     "THIRD_PARTY_NOTICES.md"
   ],
@@ -60,6 +61,7 @@
     "playwright": ">=1.49.0"
   },
   "devDependencies": {
+    "@modelcontextprotocol/client": "^2.4.0",
     "@types/node": "^26.6.6",
     "ajv": "^8.20.0",
     "gif.js": "^0.2.0",
@@ -72,5 +74,9 @@
     "vite": "^8.3.8",
     "vitest": "^5.1.1",
     "web-demuxer": "^4.0.0"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "^2.4.0",
+    "zod": "^4.6.7"
   }
 }

@@ -13,7 +13,7 @@ import { loadScenario } from "./load.ts";
 import { PACKAGE_ROOT } from "./openscreen.ts";
 import { dryRunScenario, type RecordOptions, recordScenario, resolveStorageState } from "./record.ts";
 import { type RenderResult, renderProject, validateProject } from "./render.ts";
-import { findFramesheet, reviewSheet } from "./sheet.ts";
+import { extractFrame, findFramesheet, reviewSheet } from "./sheet.ts";
 import type { ActionRecord } from "./types.ts";
 import type { ZoomOptions } from "./zoom.ts";
 
@@ -218,6 +218,25 @@ async function cmdGif({ positionals, flags }: ParsedArgs) {
 	});
 	log(`gif: ${g.outputPath} (${(g.bytes / 1e6).toFixed(1)} MB, ${g.width || "source"}px @ ${g.fps}fps)`);
 	console.log(g.outputPath);
+}
+
+async function cmdFrame({ positionals, flags }: ParsedArgs) {
+	let target = path.resolve(positionals[0]);
+	if (fs.existsSync(target) && fs.statSync(target).isDirectory()) {
+		const tl = readTimeline(target);
+		target = path.join(target, tl.files?.video ?? `${tl.scenario}.mp4`);
+	}
+	if (!fs.existsSync(target)) throw new DemoreelError(`video not found: ${target}`, "render it first: demoreel render <project>");
+	const seconds = Number(positionals[1]);
+	if (!Number.isFinite(seconds) || seconds < 0) throw new UsageError(`invalid timestamp: ${positionals[1]} (expected seconds >= 0)`);
+	const f = await extractFrame(target, seconds, flags.out ? path.resolve(String(flags.out)) : undefined);
+	log(`frame @ ${f.seconds.toFixed(2)}s / ${f.duration.toFixed(2)}s -> ${f.outPng}`);
+	console.log(f.outPng);
+}
+
+async function cmdMcp() {
+	const { runMcpServer } = await import("./mcp.ts");
+	await runMcpServer();
 }
 
 async function cmdLogin({ positionals, flags }: ParsedArgs) {
@@ -447,6 +466,8 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 		validate: cmdValidate,
 		sheet: cmdSheet,
 		gif: cmdGif,
+		frame: cmdFrame,
+		mcp: cmdMcp,
 		inspect: cmdInspect,
 		login: cmdLogin,
 		init: cmdInit,

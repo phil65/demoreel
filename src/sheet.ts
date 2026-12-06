@@ -13,6 +13,17 @@ export async function probeDuration(video: string) {
 	return Number(out.trim());
 }
 
+/** Extracts a single full-resolution PNG frame at `seconds` from a video via ffmpeg. */
+export async function extractFrame(video: string, seconds: number, outPng?: string): Promise<{ outPng: string; seconds: number; duration: number }> {
+	const src = path.resolve(video);
+	const duration = await probeDuration(src);
+	const clamped = Math.max(0, Math.min(Number.isFinite(seconds) ? seconds : 0, Math.max(0, duration - 0.05)));
+	const dst = path.resolve(outPng ?? src.replace(/\.\w+$/, `.frame-${clamped.toFixed(2)}s.png`));
+	fs.mkdirSync(path.dirname(dst), { recursive: true });
+	await run(ffmpegBin(), ["-y", "-loglevel", "error", "-ss", clamped.toFixed(3), "-i", src, "-frames:v", "1", dst]);
+	return { outPng: dst, seconds: clamped, duration };
+}
+
 /** Plain ffmpeg contact sheet: `n` evenly spaced frames with timestamps. */
 export async function contactSheet(video: string, outPng: string, n = 12, cols = 4, width = 480) {
 	const duration = await probeDuration(video);

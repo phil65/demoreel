@@ -109,6 +109,20 @@ export const COMMANDS: Record<string, CommandSpec> = {
 			width: { type: "number", value: "PX", description: "GIF width in px, height auto (default 960; 0 = source)" },
 		},
 	},
+	frame: {
+		usage: "frame <video.mp4|outdir> <seconds>",
+		description: "extract a single full-resolution PNG frame at a timestamp (for checking dense UI)",
+		positionals: { min: 2, max: 2 },
+		flags: {
+			out: { type: "string", alias: "o", value: "FILE", description: "output PNG path (default: next to the MP4)" },
+		},
+	},
+	mcp: {
+		usage: "mcp",
+		description: "start the demoreel MCP server over stdio (for Cursor, Claude, Antigravity, etc.)",
+		positionals: { min: 0, max: 0 },
+		flags: {},
+	},
 	inspect: {
 		usage: "inspect <url|scenario.ts|js>",
 		description: "print a page's ARIA snapshot (or dry-run a scenario and inspect its end state)",

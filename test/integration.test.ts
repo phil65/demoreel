@@ -130,3 +130,25 @@ describe.skipIf(!enabled)("integration: dry run", () => {
 		expect(sawSnapshot).toBe(true);
 	}, 30_000);
 });
+
+describe.skipIf(!enabled)("integration: MCP server over stdio", () => {
+	it("serves demoreel tools over stdio and executes dry_run_scenario", async () => {
+		const { Client } = await import("@modelcontextprotocol/client");
+		const { StdioClientTransport } = await import("@modelcontextprotocol/client/stdio");
+		const cliPath = path.join(import.meta.dirname, "..", "dist", "cli.js");
+		const scenarioPath = path.join(import.meta.dirname, "..", "examples", "local-demo.ts");
+		const transport = new StdioClientTransport({ command: process.execPath, args: [cliPath, "mcp"] });
+		const client = new Client({ name: "demoreel-e2e", version: "1.0.0" });
+		await client.connect(transport);
+		try {
+			const { tools } = await client.listTools();
+			expect(tools.map((t) => t.name)).toContain("run_scenario");
+			const res = await client.callTool({ name: "dry_run_scenario", arguments: { scenarioPath } });
+			expect(res.isError).not.toBe(true);
+			const text = (res.content as Array<{ type: string; text?: string }>).find((c) => c.type === "text")?.text ?? "";
+			expect(text).toContain('dry-run "local-demo"');
+		} finally {
+			await client.close();
+		}
+	}, 30_000);
+});
