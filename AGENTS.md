@@ -5,7 +5,8 @@
 ```
 scenario.ts --loadScenario--> Scenario.run(scene)
   Scene (src/scene.ts)          Playwright actions + eased cursor paths, records
-                                ActionRecord[] (boxes, times), CursorSample[], captions
+                                ActionRecord[] (boxes, times), CursorSample[], captions,
+                                blurs/arrows/images, voiceCues (scene.say via voice.ts)
   ScreencastRecorder            CDP Page.startScreencast frames (compositor timestamps)
     (src/recorder.ts)           -> ffmpeg -> CFR H.264 recording.mp4 (sample-and-hold)
   compose (src/compose.ts)      timeline -> zoom regions (zoom.ts), idle trims (idle.ts),
@@ -13,9 +14,14 @@ scenario.ts --loadScenario--> Scenario.run(scene)
                                 OpenScreen project + cursor sidecar (project.ts), timeline.json
   renderProject (src/render.ts) static server (server.ts) for dist/renderer + media/upload
                                 endpoints -> headless Chromium -> renderer/main.ts ->
-                                OpenScreen VideoExporter -> POST mp4 back
+                                OpenScreen VideoExporter -> POST mp4 back ->
+                                ffmpeg audio mux (voice.ts + music.ts: voiceover, music bed,
+                                auto-ducking, .vtt, `-c:v copy`)
   validateProject               OpenScreen projectPersistence in Node (dist/openscreen/project.js)
   reviewSheet (src/sheet.ts)    framesheet inspect --marks, else ffmpeg tile sheet
+  exportGif (src/gif.ts)        two-pass palette-optimised GIF export
+  MCP server (src/mcp.ts)       official stdio MCP server (`demoreel mcp`)
+  Agent evals (eval/run.ts)     OpenRouter MCP/CLI usability eval harness (`npm run eval`)
 ```
 
 - `src/` is TypeScript with explicit `.ts` import extensions and erasable syntax only (no
@@ -75,9 +81,9 @@ Never edit files under `vendor/openscreen/`; adapt in `renderer/` or `src/` inst
    `zoom`), idle detection (`idle.ts::busyIntervals`), marks (`marks.ts`: targets get a region,
    clicks/types a point).
 4. Unit-test the derivation (`test/zoom.test.ts`, `test/idle-marks.test.ts`), document it in the
-   README table and `docs/skill.md`.
+   README table and `skills/demoreel/SKILL.md`.
 
 ## Conventions
 
-Conventional commits. Keep the package dependency-free at runtime (only the Playwright peer).
+Conventional commits. Keep runtime dependencies minimal (Playwright peer, `@phil65/anyvoice`, `@modelcontextprotocol/server`, `zod`).
 Don't leave browsers or servers running: every launch is closed in `finally`.

@@ -65,3 +65,20 @@ jobs:
         run: bun dist/cli.js run test/fixtures/tiny.scenario.ts --out out/bun --no-render
       - name: Validate under Bun
         run: bun dist/cli.js validate out/bun/tiny.openscreen
+
+  macos:
+    name: macOS (unit + typecheck)
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Build (renderer bundle + library)
+        run: npm run build
+      - run: npm run typecheck
+      - name: Unit tests
+        run: npm test

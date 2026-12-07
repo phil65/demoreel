@@ -14,7 +14,7 @@ are listed in `vendor/openscreen/VENDORED.md` in the demoreel repository.
 
 | package | version | license | text | source |
 | --- | --- | --- | --- | --- |
-| colord | 2.14.0 | MIT | [licenses/colord.txt](licenses/colord.txt) | https://github.com/omgovich/colord |
+| colord | 2.14.1 | MIT | [licenses/colord.txt](licenses/colord.txt) | https://github.com/omgovich/colord |
 | earcut | 3.2.4 | ISC | [licenses/earcut.txt](licenses/earcut.txt) | git://github.com/mapbox/earcut |
 | eventemitter3 | 5.0.4 | MIT | [licenses/eventemitter3.txt](licenses/eventemitter3.txt) | git://github.com/primus/eventemitter3 |
 | gif.js | 0.2.0 | MIT | [licenses/gif.js.txt](licenses/gif.js.txt) | https://github.com/jnordberg/gif.js |
