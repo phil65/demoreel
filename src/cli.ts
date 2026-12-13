@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Page } from "playwright";
 import { COMMANDS, gpuMode, helpText, parseArgs, parseJsonFlag, parseSize, type ParsedArgs, UsageError } from "./args.ts";
-import { readTimeline, rezoom } from "./compose.ts";
+import { outputFiles, readTimeline, rezoom } from "./compose.ts";
 import { checkFfmpeg, DemoreelError, detectGpu, launchChromium } from "./env.ts";
 import { exportGif } from "./gif.ts";
 import { initProject } from "./init.ts";
@@ -15,6 +15,8 @@ import { PACKAGE_ROOT } from "./openscreen.ts";
 import { dryRunScenario, type RecordOptions, recordScenario, resolveStorageState } from "./record.ts";
 import { type RenderResult, renderProject, validateProject } from "./render.ts";
 import { extractFrame, findFramesheet, reviewSheet } from "./sheet.ts";
+import { loadStage, renderStage, type RenderStageOptions, type StageResult } from "./stage.ts";
+import { parseStage, type ScenarioStage, scenarioStage, type StageSpec } from "./stage-spec.ts";
 import type { ActionRecord } from "./types.ts";
 import { formatDryRunVoiceSummary, formatVoiceSummary, VOICE_PROVIDERS, type VoiceConfig, type VoiceProviderName } from "./voice.ts";
 import type { ZoomOptions } from "./zoom.ts";
@@ -35,7 +37,7 @@ function progressPrinter(enabled: boolean) {
 	};
 }
 
-function printRender(r: RenderResult) {
+function printRender(r: Omit<RenderResult, "bitrate" | "totalMs">) {
 	const audioNote = r.audioMuxed ? (r.musicMuxed ? " + audio/music" : " + audio") : "";
 	log(
 		`  rendered ${r.width}x${r.height} ${(r.bytes / 1e6).toFixed(1)} MB in ${fmt(r.renderMs)} (${r.gpu ? "GPU" : "software"}, setup ${fmt(r.setupMs)})${audioNote} -> ${r.outputPath}`,
@@ -160,6 +162,14 @@ async function cmdRun({ positionals, flags }: ParsedArgs) {
 			? { ...baseMusic, src: path.resolve(path.dirname(file), baseMusic.src) }
 			: baseMusic;
 	const effectiveMusic = musicOverride ?? resolvedScenarioMusic;
+	const stage = flags.stage === false ? false : scenario.stage || flags.stage;
+	if (stage) {
+		const spec = scenarioStage(scenario.name, stage === true ? true : (stage as ScenarioStage));
+		if (flags.quality === "medium") spec.size ??= { width: 1280, height: 720 };
+		await stageAndReview(spec, { baseDir: out, outDir: out, ...(effectiveMusic ? { music: effectiveMusic } : {}) }, flags);
+		return;
+	}
+	fs.rmSync(path.join(out, "stage.json"), { force: true }); // of an earlier run with a stage
 	const mp4 = path.join(out, `${scenario.name}.mp4`);
 	const r = await renderProject({
 		projectPath: rec.projectPath,
@@ -188,6 +198,52 @@ async function cmdRun({ positionals, flags }: ParsedArgs) {
 	if (timeline.voiceCues?.length) {
 		console.log(formatVoiceSummary(timeline.voiceCues, timeline.outputDurationMs, timeline.trimRegions, timeline.speedRegions));
 	}
+}
+
+/** Renders a stage, then GIF and contact sheet as asked. */
+async function stageAndReview(spec: StageSpec, opts: RenderStageOptions, flags: ParsedArgs["flags"]): Promise<StageResult> {
+	const { gpu, frameRate, verbose } = renderFlags(flags);
+	const r = await renderStage(spec, { gpu, frameRate, verbose, log, onProgress: progressPrinter(true), ...opts });
+	printRender(r);
+	log(`  stage:    ${r.stagePath}`);
+	if (flags.gif) {
+		const g = await exportGif(r.outputPath);
+		log(`  gif:      ${g.outputPath} (${(g.bytes / 1e6).toFixed(1)} MB, ${g.width}px @ ${g.fps}fps)`);
+	}
+	if (flags.sheet === false) return r;
+	const sheet = await reviewSheet(r.outputPath, {
+		outDir: r.outDir,
+		marks: r.marksPath,
+		frames: flags.frames as number | undefined,
+		framesheet: flags.framesheet === "off" ? "off" : "auto",
+		log,
+	});
+	log(`  contact sheet (${sheet.tool}): ${sheet.sheet}`);
+	if (sheet.summary) console.log(sheet.summary);
+	return r;
+}
+
+async function cmdStage({ positionals, flags }: ParsedArgs) {
+	const { spec, baseDir, outDir } = await loadStage(positionals[0]);
+	const ids = Object.keys(spec.screens);
+	if (flags.frame !== undefined) {
+		if (ids.length > 1) throw new UsageError("--frame is for a single screen; set `frame` per screen in the stage file");
+		spec.screens[ids[0]].frame = String(flags.frame) as StageSpec["screens"][string]["frame"];
+	}
+	if (flags.background !== undefined) spec.background = String(flags.background);
+	if (flags.size !== undefined) spec.size = parseSize(String(flags.size));
+	const r = await stageAndReview(
+		parseStage(spec, "stage options"),
+		{
+			baseDir,
+			outDir: flags.out ? path.resolve(String(flags.out)) : outDir,
+			record: flags.record !== false,
+			storageState: flags.state ? String(flags.state) : undefined,
+			...(flags.music === false ? { music: { enabled: false } } : {}),
+		},
+		flags,
+	);
+	console.log(r.outputPath);
 }
 
 async function cmdRender({ positionals, flags }: ParsedArgs) {
@@ -222,7 +278,10 @@ async function cmdRezoom({ positionals, flags }: ParsedArgs) {
 		`rezoomed ${t.scenario}: ${t.zoomRegions.length} zoom regions, ${t.trimRegions.length} trims, ${t.speedRegions.length} speed regions; output ${fmt(t.outputDurationMs)}`,
 	);
 	console.log(JSON.stringify({ zoomRegions: t.zoomRegions, trimRegions: t.trimRegions, speedRegions: t.speedRegions }, null, 1));
-	if (flags.render) {
+	if (flags.render && fs.existsSync(path.join(dir, "stage.json"))) {
+		const { spec, baseDir } = await loadStage(dir);
+		await stageAndReview(spec, { baseDir, outDir: dir }, { ...flags, sheet: false });
+	} else if (flags.render) {
 		const r = await renderProject({
 			projectPath: res.projectPath,
 			cursor: t.options?.cursor,
@@ -249,9 +308,9 @@ async function cmdSheet({ positionals, flags }: ParsedArgs) {
 	let target = path.resolve(positionals[0]);
 	let marks = flags.marks ? path.resolve(String(flags.marks)) : undefined;
 	if (fs.existsSync(target) && fs.statSync(target).isDirectory()) {
-		const tl = readTimeline(target);
-		marks ??= path.join(target, tl.files?.marks ?? "marks.json");
-		target = path.join(target, tl.files?.video ?? `${tl.scenario}.mp4`);
+		const files = outputFiles(target);
+		marks ??= files.marks;
+		target = files.video;
 	}
 	if (!fs.existsSync(target)) throw new DemoreelError(`video not found: ${target}`, "render it first: demoreel render <project>");
 	marks ??= path.join(path.dirname(target), "marks.json");
@@ -278,8 +337,7 @@ async function cmdSheet({ positionals, flags }: ParsedArgs) {
 async function cmdGif({ positionals, flags }: ParsedArgs) {
 	let target = path.resolve(positionals[0]);
 	if (fs.existsSync(target) && fs.statSync(target).isDirectory()) {
-		const tl = readTimeline(target);
-		target = path.join(target, tl.files?.video ?? `${tl.scenario}.mp4`);
+		target = outputFiles(target).video;
 	}
 	if (!fs.existsSync(target)) throw new DemoreelError(`video not found: ${target}`, "render it first: demoreel render <project>");
 	const g = await exportGif(target, flags.out ? path.resolve(String(flags.out)) : undefined, {
@@ -293,8 +351,7 @@ async function cmdGif({ positionals, flags }: ParsedArgs) {
 async function cmdFrame({ positionals, flags }: ParsedArgs) {
 	let target = path.resolve(positionals[0]);
 	if (fs.existsSync(target) && fs.statSync(target).isDirectory()) {
-		const tl = readTimeline(target);
-		target = path.join(target, tl.files?.video ?? `${tl.scenario}.mp4`);
+		target = outputFiles(target).video;
 	}
 	if (!fs.existsSync(target)) throw new DemoreelError(`video not found: ${target}`, "render it first: demoreel render <project>");
 	const seconds = Number(positionals[1]);
@@ -532,6 +589,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 	const handlers: Record<keyof typeof COMMANDS, (a: ParsedArgs) => unknown> = {
 		run: cmdRun,
 		render: cmdRender,
+		stage: cmdStage,
 		rezoom: cmdRezoom,
 		validate: cmdValidate,
 		sheet: cmdSheet,

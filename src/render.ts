@@ -6,6 +6,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import type { Page } from "playwright";
 import { DemoreelError, type GpuMode, launchChromium, renderArgs } from "./env.ts";
 import { type MusicConfig, type MusicInput, muxAudioTracks, normalizeMusicConfig, resolveMusicTrack } from "./music.ts";
 import { openscreenProjectApi, rendererDir } from "./openscreen.ts";
@@ -77,6 +78,63 @@ export function projectVideoPath(project: { media?: { screenVideoPath?: string }
 	return path.isAbsolute(p) ? p : path.resolve(path.dirname(projectPath), p);
 }
 
+/**
+ * Opens the prebuilt renderer bundle in headless Chromium, lets `fn` call into it and stores the
+ * MP4 it uploads at `outputPath`.
+ */
+export async function withRendererPage<T>(
+	opts: Pick<RenderOptions, "gpu" | "verbose" | "onProgress"> & { outputPath: string; log: (msg: string) => void },
+	handlers: Handler[],
+	fn: (page: Page, software: boolean) => Promise<T>,
+): Promise<{ result: T; gpu: boolean; readyAt: number }> {
+	const { outputPath, log } = opts;
+	const receiveOutput: Handler = (req, res, url) => {
+		if (url.pathname !== "/__demoreel/output" || req.method !== "POST") return false;
+		const tmp = `${outputPath}.part`;
+		const out = fs.createWriteStream(tmp);
+		req.pipe(out);
+		out.on("finish", () => {
+			fs.renameSync(tmp, outputPath);
+			res.writeHead(200).end("ok");
+		});
+		out.on("error", (e) => res.writeHead(500).end(String(e)));
+		return true;
+	};
+	const server = await serveStatic(rendererDir(), [...handlers, receiveOutput]);
+	try {
+		const gl = await renderArgs(opts.gpu ?? "auto", log);
+		const browser = await launchChromium({ args: gl.args });
+		try {
+			const page = await browser.newPage();
+			page.on("console", (m) => {
+				const t = m.text();
+				if (t.startsWith("[demoreel] progress ")) {
+					opts.onProgress?.(Number(t.slice(20)));
+					return;
+				}
+				if (opts.verbose) log(`  [browser] ${t}`);
+			});
+			page.on("pageerror", (e) => {
+				if (opts.verbose) log(`  [pageerror] ${e.message}`);
+			});
+			await page.goto(`${server.url}/index.html`);
+			await page.waitForFunction(() => (window as unknown as { demoreelReady?: boolean }).demoreelReady, null, { timeout: 60_000 });
+			const readyAt = Date.now();
+			return { result: await fn(page, !gl.gpu), gpu: gl.gpu, readyAt };
+		} finally {
+			await browser.close().catch(() => {});
+		}
+	} catch (e) {
+		const msg = (e as Error).message ?? String(e);
+		if (/VideoEncoder|isConfigSupported|codec/i.test(msg) && !/upload/.test(msg)) {
+			throw new DemoreelError(`rendering failed in the browser: ${msg.split("\n")[0]}`, "try --no-gpu, or `demoreel doctor`");
+		}
+		throw e;
+	} finally {
+		await server.close();
+	}
+}
+
 export async function renderProject(opts: RenderOptions): Promise<RenderResult> {
 	const t0 = Date.now();
 	const log = opts.log ?? ((m: string) => console.error(m));
@@ -92,58 +150,20 @@ export async function renderProject(opts: RenderOptions): Promise<RenderResult> 
 	fs.mkdirSync(path.dirname(outputPath), { recursive: true });
 	const mediaUrl = `/__demoreel/media/${encodeURIComponent(path.basename(videoPath))}`;
 
-	const handlers: Handler[] = [
-		(req, res, url) => {
-			if (url.pathname !== mediaUrl) return false;
-			sendFile(req, res, videoPath);
-			return true;
-		},
-		(req, res, url) => {
-			if (url.pathname !== "/__demoreel/output" || req.method !== "POST") return false;
-			const tmp = `${outputPath}.part`;
-			const out = fs.createWriteStream(tmp);
-			req.pipe(out);
-			out.on("finish", () => {
-				fs.renameSync(tmp, outputPath);
-				res.writeHead(200).end("ok");
-			});
-			out.on("error", (e) => res.writeHead(500).end(String(e)));
-			return true;
-		},
-	];
-	const server = await serveStatic(rendererDir(), handlers);
-	const gl = await renderArgs(opts.gpu ?? "auto", log);
-	const browser = await launchChromium({ args: gl.args });
-	try {
-		const page = await browser.newPage();
-		page.on("console", (m) => {
-			const t = m.text();
-			if (t.startsWith("[demoreel] progress ")) {
-				opts.onProgress?.(Number(t.slice(20)));
-				return;
-			}
-			if (opts.verbose) log(`  [browser] ${t}`);
-		});
-		const pageErrors: string[] = [];
-		page.on("pageerror", (e) => {
-			pageErrors.push(e.message);
-			if (opts.verbose) log(`  [pageerror] ${e.message}`);
-		});
-		await page.goto(`${server.url}/index.html`);
-		await page.waitForFunction(() => (window as unknown as { demoreelReady?: boolean }).demoreelReady, null, {
-			timeout: 60_000,
-		});
-		const tReady = Date.now();
-		const preWarnings: string[] = [];
-		let safeCursor = opts.cursor;
-		if (safeCursor?.size !== undefined && (safeCursor.size > 8 || safeCursor.size < 0.5)) {
-			const clamped = Math.min(8, Math.max(0.5, safeCursor.size));
-			preWarnings.push(
-				`cursor.size=${safeCursor.size} is a scale multiplier (default 3, not pixels) — clamped to ${clamped}`,
-			);
-			safeCursor = { ...safeCursor, size: clamped };
-		}
-		const result = await page.evaluate(
+	const serveMedia: Handler = (req, res, url) => {
+		if (url.pathname !== mediaUrl) return false;
+		sendFile(req, res, videoPath);
+		return true;
+	};
+	const preWarnings: string[] = [];
+	let safeCursor = opts.cursor;
+	if (safeCursor?.size !== undefined && (safeCursor.size > 8 || safeCursor.size < 0.5)) {
+		const clamped = Math.min(8, Math.max(0.5, safeCursor.size));
+		preWarnings.push(`cursor.size=${safeCursor.size} is a scale multiplier (default 3, not pixels) — clamped to ${clamped}`);
+		safeCursor = { ...safeCursor, size: clamped };
+	}
+	const { result, gpu, readyAt } = await withRendererPage({ ...opts, log, outputPath }, [serveMedia], (page) =>
+		page.evaluate(
 			(req) => (window as unknown as { demoreel: { render(r: unknown): Promise<Record<string, unknown>> } }).demoreel.render(req),
 			{
 				project,
@@ -153,107 +173,99 @@ export async function renderProject(opts: RenderOptions): Promise<RenderResult> 
 				quality: opts.quality,
 				cursor: safeCursor,
 			},
-		);
-		const warnings = [...preWarnings, ...((result.warnings as string[]) ?? [])];
-		let bytes = result.bytes as number;
-		let audioMuxed = false;
-		let musicMuxed = false;
-		let vttPath: string | undefined;
+		),
+	);
+	const tReady = readyAt;
+	const warnings = [...preWarnings, ...((result.warnings as string[]) ?? [])];
+	let bytes = result.bytes as number;
+	let audioMuxed = false;
+	let musicMuxed = false;
+	let vttPath: string | undefined;
 
-		// Mux voiceCues and/or background music into the MP4 (stream-copying video via `-c:v copy`).
-		const projectDir = path.dirname(projectPath);
-		const timelinePath = path.join(projectDir, "timeline.json");
-		let tl: {
-			outputDurationMs?: number;
-			voiceCues?: VoiceCue[];
-			trimRegions?: TrimRegion[];
-			speedRegions?: SpeedRegion[];
-			options?: { voice?: VoiceConfig; music?: MusicConfig };
-		} | null = null;
-		if (fs.existsSync(timelinePath)) {
-			try {
-				tl = JSON.parse(fs.readFileSync(timelinePath, "utf8"));
-			} catch (e) {
-				warnings.push(`timeline.json parse skipped: ${(e as Error).message}`);
-			}
+	// Mux voiceCues and/or background music into the MP4 (stream-copying video via `-c:v copy`).
+	const projectDir = path.dirname(projectPath);
+	const timelinePath = path.join(projectDir, "timeline.json");
+	let tl: {
+		outputDurationMs?: number;
+		voiceCues?: VoiceCue[];
+		trimRegions?: TrimRegion[];
+		speedRegions?: SpeedRegion[];
+		options?: { voice?: VoiceConfig; music?: MusicConfig };
+	} | null = null;
+	if (fs.existsSync(timelinePath)) {
+		try {
+			tl = JSON.parse(fs.readFileSync(timelinePath, "utf8"));
+		} catch (e) {
+			warnings.push(`timeline.json parse skipped: ${(e as Error).message}`);
 		}
-
-		const voiceCues = tl?.voiceCues ?? [];
-		const baseMusic = normalizeMusicConfig(tl?.options?.music);
-		const overrideMusic = normalizeMusicConfig(opts.music);
-		const effectiveMusic: MusicConfig | undefined =
-			overrideMusic || baseMusic ? { ...baseMusic, ...overrideMusic } : undefined;
-		const wantsMusic = Boolean(
-			effectiveMusic &&
-				effectiveMusic.enabled !== false &&
-				(effectiveMusic.src || (effectiveMusic.provider && effectiveMusic.prompt)),
-		);
-
-		if (voiceCues.length > 0 || wantsMusic) {
-			try {
-				const outDurMs =
-					tl?.outputDurationMs && tl.outputDurationMs > 0
-						? tl.outputDurationMs
-						: Math.round((await probeDuration(outputPath)) * 1000);
-				let musicPath: string | undefined;
-				if (wantsMusic && effectiveMusic) {
-					const resolved = await resolveMusicTrack(effectiveMusic, {
-						durationMs: outDurMs,
-						baseDir: projectDir,
-						log,
-					});
-					musicPath = resolved.filePath;
-				}
-				const mux = await muxAudioTracks(outputPath, {
-					voiceCues,
-					musicPath,
-					music: effectiveMusic,
-					outputDurationMs: outDurMs,
-					baseDir: projectDir,
-					trims: tl?.trimRegions,
-					speeds: tl?.speedRegions,
-					writeVtt: tl?.options?.voice?.captions !== "off",
-				});
-				audioMuxed = mux.audioMuxed;
-				musicMuxed = mux.musicMuxed;
-				vttPath = mux.vttPath;
-				if (audioMuxed && fs.existsSync(outputPath)) {
-					bytes = fs.statSync(outputPath).size;
-				}
-				if (voiceCues.length > 0) {
-					const voiceFindings = lintVoiceCues(voiceCues, outDurMs, tl?.trimRegions, tl?.speedRegions);
-					for (const f of voiceFindings) warnings.push(`[voice:${f.severity}] ${f.message}`);
-				}
-			} catch (e) {
-				warnings.push(`audio mux skipped: ${(e as Error).message}`);
-			}
-		}
-
-		return {
-			outputPath,
-			width: result.width as number,
-			height: result.height as number,
-			bitrate: result.bitrate as number,
-			bytes,
-			warnings,
-			renderMs: result.renderMs as number,
-			gpu: gl.gpu,
-			setupMs: tReady - t0,
-			totalMs: Date.now() - t0,
-			...(audioMuxed ? { audioMuxed } : {}),
-			...(musicMuxed ? { musicMuxed } : {}),
-			...(vttPath ? { vttPath } : {}),
-		};
-	} catch (e) {
-		const msg = (e as Error).message ?? String(e);
-		if (/VideoEncoder|isConfigSupported|codec/i.test(msg) && !/upload/.test(msg)) {
-			throw new DemoreelError(`render failed in OpenScreen's exporter: ${msg.split("\n")[0]}`, "try --no-gpu, or `demoreel doctor`");
-		}
-		throw e;
-	} finally {
-		await browser.close().catch(() => {});
-		await server.close();
 	}
+
+	const voiceCues = tl?.voiceCues ?? [];
+	const baseMusic = normalizeMusicConfig(tl?.options?.music);
+	const overrideMusic = normalizeMusicConfig(opts.music);
+	const effectiveMusic: MusicConfig | undefined =
+		overrideMusic || baseMusic ? { ...baseMusic, ...overrideMusic } : undefined;
+	const wantsMusic = Boolean(
+		effectiveMusic &&
+			effectiveMusic.enabled !== false &&
+			(effectiveMusic.src || (effectiveMusic.provider && effectiveMusic.prompt)),
+	);
+
+	if (voiceCues.length > 0 || wantsMusic) {
+		try {
+			const outDurMs =
+				tl?.outputDurationMs && tl.outputDurationMs > 0
+					? tl.outputDurationMs
+					: Math.round((await probeDuration(outputPath)) * 1000);
+			let musicPath: string | undefined;
+			if (wantsMusic && effectiveMusic) {
+				const resolved = await resolveMusicTrack(effectiveMusic, {
+					durationMs: outDurMs,
+					baseDir: projectDir,
+					log,
+				});
+				musicPath = resolved.filePath;
+			}
+			const mux = await muxAudioTracks(outputPath, {
+				voiceCues,
+				musicPath,
+				music: effectiveMusic,
+				outputDurationMs: outDurMs,
+				baseDir: projectDir,
+				trims: tl?.trimRegions,
+				speeds: tl?.speedRegions,
+				writeVtt: tl?.options?.voice?.captions !== "off",
+			});
+			audioMuxed = mux.audioMuxed;
+			musicMuxed = mux.musicMuxed;
+			vttPath = mux.vttPath;
+			if (audioMuxed && fs.existsSync(outputPath)) {
+				bytes = fs.statSync(outputPath).size;
+			}
+			if (voiceCues.length > 0) {
+				const voiceFindings = lintVoiceCues(voiceCues, outDurMs, tl?.trimRegions, tl?.speedRegions);
+				for (const f of voiceFindings) warnings.push(`[voice:${f.severity}] ${f.message}`);
+			}
+		} catch (e) {
+			warnings.push(`audio mux skipped: ${(e as Error).message}`);
+		}
+	}
+
+	return {
+		outputPath,
+		width: result.width as number,
+		height: result.height as number,
+		bitrate: result.bitrate as number,
+		bytes,
+		warnings,
+		renderMs: result.renderMs as number,
+		gpu,
+		setupMs: tReady - t0,
+		totalMs: Date.now() - t0,
+		...(audioMuxed ? { audioMuxed } : {}),
+		...(musicMuxed ? { musicMuxed } : {}),
+		...(vttPath ? { vttPath } : {}),
+	};
 }
 
 export interface ValidationResult {

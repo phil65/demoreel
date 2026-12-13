@@ -1,0 +1,8 @@
+{
+  "$schema": "../../schema/stage.schema.json",
+  "name": "laptop-and-phone",
+  "screens": {
+    "laptop": { "source": "./laptop.scenario.ts" },
+    "phone": { "source": "./phone.scenario.ts", "startAt": "laptop:new task" }
+  }
+}

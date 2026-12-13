@@ -9,6 +9,7 @@ import { type MusicInput, normalizeMusicConfig } from "./music.ts";
 import { type LookOptions, resolveImageDataUrl } from "./project.ts";
 import { ScreencastRecorder } from "./recorder.ts";
 import type { CursorStyle } from "./render.ts";
+import type { ScenarioStage } from "./stage-spec.ts";
 import { type ClickRippleOptions, type PacingOptions, Scene, type SceneClock } from "./scene.ts";
 import { type StaticServer, serveStatic } from "./server.ts";
 import type { ActionRecord, RecordingResult, Viewport, VoiceCue } from "./types.ts";
@@ -57,6 +58,11 @@ export interface Scenario {
 	 * from frame 0 and across navigations/scrolls/zooms — ideal for API keys, emails, or tokens).
 	 */
 	redact?: string[];
+	/**
+	 * Show the recording on a device in 3D space, filmed by a moving camera (`true`: a laptop in a
+	 * dark studio, the camera follows the actions). For several screens use `defineStage()`.
+	 */
+	stage?: boolean | ScenarioStage;
 	run(scene: Scene, ctx: ScenarioContext): Promise<void>;
 }
 
@@ -245,8 +251,9 @@ export async function recordScenario(input: Scenario, opts: RecordOptions = {}):
 		);
 		const tRun = Date.now();
 		await session.scenario.run(scene, { baseUrl: session.baseUrl });
-		// Hold the last frame so the final zoom-out, captions, and voice cues finish.
-		const lastCaptionEnd = Math.max(0, ...scene.captions.map((c) => c.endMs));
+		// Hold the last frame so the final zoom-out, captions, highlights and voice cues finish.
+		const highlights = scene.actions.filter((a) => a.kind === "highlight");
+		const lastCaptionEnd = Math.max(0, ...scene.captions.map((c) => c.endMs), ...highlights.map((a) => a.endMs));
 		const lastVoiceEnd = Math.max(0, ...scene.voiceCues.map((c) => c.endMs));
 		await scene.pause(Math.max(900, Math.max(lastCaptionEnd, lastVoiceEnd) - scene.now() + 300));
 		timings.scenarioMs = Date.now() - tRun;

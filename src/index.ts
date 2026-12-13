@@ -86,6 +86,17 @@ export {
 	type WatermarkPosition,
 	writeProject,
 } from "./project.ts";
+export { loadStage, renderStage, type RenderStageOptions, type StageResult } from "./stage.ts";
+export {
+	defineStage,
+	parseStage,
+	type ScenarioStage,
+	scenarioStage,
+	type StageCue,
+	type StageMoment,
+	type StageScreen,
+	type StageSpec,
+} from "./stage-spec.ts";
 export { exportGif, type GifOptions, type GifResult } from "./gif.ts";
 export { buildMarks, type Marks, type MarkPoint, type MarkRegion, type MarkSpan, type MarksInput } from "./marks.ts";
 export { stageLayout, type StageLayout } from "./layout.ts";

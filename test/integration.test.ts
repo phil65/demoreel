@@ -14,6 +14,7 @@ import { DEFAULT_LOOK } from "../src/project.ts";
 import { defineScenario, dryRunScenario, recordScenario } from "../src/record.ts";
 import { renderProject, validateProject } from "../src/render.ts";
 import { probeDuration } from "../src/sheet.ts";
+import { loadStage, renderStage } from "../src/stage.ts";
 
 const enabled = process.env.DEMOREEL_INTEGRATION === "1";
 const render = process.env.DEMOREEL_RENDER !== "0";
@@ -111,6 +112,50 @@ describe.skipIf(!enabled || !render)("integration: colours", () => {
 		near(px(160, 180), [0xf6, 0xf7, 0xfb], 5);
 		// H.264 encoders round saturated colours differently (the range bug shifts blue by 18).
 		near(px(480, 180), [0x5b, 0x5b, 0xd6], 8);
+	}, 600_000);
+});
+
+describe.skipIf(!enabled || !render)("integration: 3D stage", () => {
+	it("films two recordings; marks.json matches the picture", async () => {
+		const out = fs.mkdtempSync(path.join(os.tmpdir(), "demoreel-stage-"));
+		const page = (bg: string) =>
+			`data:text/html,<body style='margin:0;background:%23${bg}'><button id=b onclick='this.style.background="%2300aa44"' style='position:fixed;left:12%25;top:60%25;width:30%25;height:16%25;border:0;background:%235b5bd6'></button>`;
+		const script = (name: string, width: number, height: number, bg: string) =>
+			`export default { name: "${name}", viewport: { width: ${width}, height: ${height} }, pacing: { speed: 2 },
+			async run(scene) { await scene.goto(${JSON.stringify(page(bg))}); await scene.pause(600); await scene.click("#b", { label: "go" }); await scene.pause(300); } };`;
+		fs.writeFileSync(path.join(out, "wide.scenario.mjs"), script("wide", 640, 360, "f6f7fb"));
+		fs.writeFileSync(path.join(out, "tall.scenario.mjs"), script("tall", 270, 480, "fff0d0"));
+		const stage = {
+			name: "duo",
+			size: { width: 640, height: 360 },
+			screens: { wide: { source: "wide.scenario.mjs" }, tall: { source: "tall.scenario.mjs", startAt: "wide:go", cursor: false } },
+		};
+		const r = await renderStage(stage, { baseDir: out, outDir: path.join(out, "duo"), frameRate: 10, log: () => {} });
+		expect(await probeDuration(r.outputPath)).toBeCloseTo(r.durationMs / 1000, 0);
+		const shot = (t: number) => {
+			const f = spawnSync("ffmpeg", ["-v", "error", "-ss", String(t), "-i", r.outputPath, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]);
+			return (x: number, y: number) => {
+				const i = (Math.round(y * 360) * 640 + Math.round(x * 640)) * 3;
+				return [...f.stdout.subarray(i, i + 3)];
+			};
+		};
+		const near = (got: number[], want: number[]) =>
+			got.forEach((v, i) => expect(Math.abs(v - want[i]), `${got} vs ${want}`).toBeLessThanOrEqual(14));
+		for (const id of ["wide", "tall"]) {
+			const m = r.marks.regions.find((x) => x.label === `${id}: click go`) as { start: number; x: number; y: number; w: number; h: number };
+			// Right before the click the button is still blue, at the place marks.json says ...
+			const before = shot(m.start);
+			near(before(m.x + m.w * 0.8, m.y + m.h * 0.35), [0x5b, 0x5b, 0xd6]);
+			// ... and the page around it has its own colour.
+			near(before(m.x + m.w * 0.5, m.y - m.h * 0.5), id === "wide" ? [0xf6, 0xf7, 0xfb] : [0xff, 0xf0, 0xd0]);
+			// Shortly after it has reacted.
+			const after = shot(m.start + 0.4);
+			const green = Array.from({ length: 64 * 36 }, (_, i) => after((i % 64) / 64, Math.floor(i / 64) / 36)).filter(([x, g, b]) => g > 120 && x < 60 && b < 110);
+			expect(green.length).toBeGreaterThan(5);
+		}
+		// The written stage.json renders again without recording.
+		const again = await loadStage(path.join(out, "duo"));
+		expect(again.spec.screens.wide.source).toBe("screens/wide");
 	}, 600_000);
 });
 

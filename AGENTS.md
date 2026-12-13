@@ -17,6 +17,10 @@ scenario.ts --loadScenario--> Scenario.run(scene)
                                 OpenScreen VideoExporter -> POST mp4 back ->
                                 ffmpeg audio mux (voice.ts + music.ts: voiceover, music bed,
                                 auto-ducking, .vtt, `-c:v copy`)
+  renderStage (src/stage.ts)    3D stage: loadStage (stage-spec.ts: zod schema) -> loadScreen per
+                                source -> planStage (pure: clock, camera path, captions, marks)
+                                -> renderer/stage.ts (three.js; each screen's texture is the canvas
+                                of an OpenScreen FrameRenderer) -> same upload + audio mux
   validateProject               OpenScreen projectPersistence in Node (dist/openscreen/project.js)
   reviewSheet (src/sheet.ts)    framesheet inspect --marks, else ffmpeg tile sheet
   exportGif (src/gif.ts)        two-pass palette-optimised GIF export
@@ -33,6 +37,11 @@ scenario.ts --loadScenario--> Scenario.run(scene)
 - `layout.ts` mirrors OpenScreen's compositing math (padding scale `1 - p/100*0.4`, centred
   fit, stage-normalised zoom focus, `clampFocusToScale`, `computeZoomTransform`). Zoom focus in
   the project and all marks coordinates are stage / output-frame coordinates.
+- `src/stage-camera.ts` is the only place that knows where a stage screen is and what the camera
+  sees. `renderer/stage.ts` builds the devices to match `screenPlane()`; the 3D integration test
+  checks marks.json against rendered pixels, so run it after touching either.
+- The stage format lives in `src/stage-spec.ts`. After changing it run `npm run schema` (a unit
+  test compares `schema/stage.schema.json`). Keep it plain data: no functions, no class instances.
 - Times: everything in `timeline.json` is ms on the recording clock (first screencast frame =
   0). `marks.json` is in seconds of the rendered output (after trims).
 

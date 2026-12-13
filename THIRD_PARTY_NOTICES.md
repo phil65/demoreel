@@ -25,6 +25,7 @@ are listed in `vendor/openscreen/VENDORED.md` in the demoreel repository.
 | parse-svg-path | 0.2.0 | MIT | [licenses/parse-svg-path.txt](licenses/parse-svg-path.txt) | git://github.com/jkroso/parse-svg-path |
 | pixi-filters | 6.1.5 | MIT | [licenses/pixi-filters.txt](licenses/pixi-filters.txt) | https://github.com/pixijs/filters |
 | pixi.js | 8.23.0 | MIT | [licenses/pixi.js.txt](licenses/pixi.js.txt) | https://github.com/pixijs/pixijs |
+| three | 0.187.0 | MIT | [licenses/three.txt](licenses/three.txt) | https://github.com/mrdoob/three.js |
 | web-demuxer | 4.0.0 | MIT | [licenses/web-demuxer.txt](licenses/web-demuxer.txt) | https://github.com/ForeverSc/web-demuxer |
 
 MPL-2.0 code (mediabunny) is included unmodified; its source is available from the

@@ -11,7 +11,7 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
 import { parseSize } from "./args.ts";
-import { readTimeline, rezoom } from "./compose.ts";
+import { outputFiles, rezoom } from "./compose.ts";
 import { checkFfmpeg, detectGpu, launchChromium } from "./env.ts";
 import { exportGif } from "./gif.ts";
 import { loadScenario } from "./load.ts";
@@ -19,6 +19,8 @@ import { type MusicConfig, normalizeMusicConfig } from "./music.ts";
 import { dryRunScenario, type RecordOptions, recordScenario, resolveStorageState } from "./record.ts";
 import { renderProject, validateProject } from "./render.ts";
 import { extractFrame, findFramesheet, reviewSheet } from "./sheet.ts";
+import { loadStage, renderStage, type RenderStageOptions } from "./stage.ts";
+import { parseStage, type ScenarioStage, scenarioStage, type StageSpec, stageSchema } from "./stage-spec.ts";
 import type { Depth } from "./types.ts";
 import { formatDryRunVoiceSummary, formatVoiceSummary, lintVoiceCues, type VoiceConfig } from "./voice.ts";
 import type { ZoomOptions } from "./zoom.ts";
@@ -35,11 +37,8 @@ function pngBlock(filePath: string): ToolContent | null {
 function resolveVideoTarget(targetPath: string): { videoPath: string; marksPath?: string } {
 	const p = path.resolve(targetPath);
 	if (fs.existsSync(p) && fs.statSync(p).isDirectory()) {
-		const tl = readTimeline(p);
-		return {
-			videoPath: path.join(p, tl.files?.video ?? `${tl.scenario}.mp4`),
-			marksPath: path.join(p, tl.files?.marks ?? "marks.json"),
-		};
+		const { video, marks } = outputFiles(p);
+		return { videoPath: video, marksPath: marks };
 	}
 	return { videoPath: p, marksPath: path.join(path.dirname(p), "marks.json") };
 }
@@ -77,6 +76,28 @@ function makeProgressNotifier(ctx: ProgressCtx) {
 }
 
 const logStderr = (msg: string) => console.error(msg);
+
+/** Renders a stage and reviews it: summary for the tool result plus the contact sheet. */
+async function stageResult(
+	spec: StageSpec,
+	opts: RenderStageOptions & { frames?: number },
+	extra: Record<string, unknown> = {},
+): Promise<ToolContent[]> {
+	const { marks, marksPath, ...r } = await renderStage(spec, { ...opts, log: logStderr });
+	const sheet = await reviewSheet(r.outputPath, { outDir: r.outDir, marks: marksPath, frames: opts.frames, log: logStderr });
+	const camera = marks.regions.filter((m) => m.kind === "camera").map((m) => `${m.start}s ${m.label}`);
+	const summary = {
+		...extra,
+		...r,
+		marksPath,
+		camera,
+		sheetPath: sheet.sheet,
+		sheetTool: sheet.tool,
+		...(sheet.summary ? { framesheetSummary: sheet.summary } : {}),
+	};
+	const img = pngBlock(sheet.sheet);
+	return [{ type: "text", text: JSON.stringify(summary, null, 2) }, ...(img ? [img] : [])];
+}
 
 /** Creates a configured demoreel `McpServer` instance (connect to stdio or any MCP transport). */
 export function createMcpServer() {
@@ -286,6 +307,10 @@ export function createMcpServer() {
 				musicProvider: z.enum(["elevenlabs", "gemini"]).optional().describe("AI background music provider (ElevenLabs Music or Google Lyria)."),
 				musicPrompt: z.string().optional().describe("Natural-language prompt for AI background music."),
 				noMusic: z.boolean().optional().describe("Disable background music for this run."),
+				stage: z
+					.boolean()
+					.optional()
+					.describe("Show the recording on a device in 3D space with a moving camera (false: flat, even if the scenario sets `stage`)."),
 			}),
 			annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
 		},
@@ -357,7 +382,29 @@ export function createMcpServer() {
 			};
 
 			const content: ToolContent[] = [];
-			if (args.render) {
+			const stage = args.stage === false ? false : scenario.stage || args.stage;
+			if (args.render && stage) {
+				const spec = scenarioStage(scenario.name, stage === true ? true : (stage as ScenarioStage));
+				if (args.quality === "medium") spec.size ??= { width: 1280, height: 720 };
+				const staged = await stageResult(
+					spec,
+					{
+						baseDir: outDir,
+						outDir,
+						frameRate: args.fps,
+						frames: args.frames,
+						...(effectiveMusic ? { music: effectiveMusic } : {}),
+						onProgress: (p) => progress(15 + p * 0.75, `Rendering ${Math.round(p)}%`),
+					},
+					summary,
+				);
+				if (args.gif) {
+					progress(92, "Exporting GIF...");
+					await exportGif(path.join(outDir, `${scenario.name}.mp4`));
+				}
+				content.push(...staged);
+			} else if (args.render) {
+				fs.rmSync(path.join(outDir, "stage.json"), { force: true }); // of an earlier run with a stage
 				const mp4 = path.join(outDir, `${scenario.name}.mp4`);
 				const rendered = await renderProject({
 					projectPath: rec.projectPath,
@@ -423,6 +470,46 @@ export function createMcpServer() {
 	);
 
 	server.registerTool(
+		"render_stage",
+		{
+			title: "Show recordings on devices in 3D",
+			description:
+				"Renders one or more recordings on a laptop / phone / panel in a 3D studio with a moving camera, and returns the contact sheet. Pass `stage` (the scene as data) or `stagePath` (a stage.json, a run's output directory, or a video). Screens may point at scenario files (recorded first), output directories, videos or images. By default the camera follows the recorded actions. To change the scene without recording again, pass the output directory as `stagePath` after editing its stage.json, or set record: false.",
+			inputSchema: z.object({
+				stage: stageSchema.optional().describe("The scene. Relative `source` paths are resolved against `baseDir`."),
+				stagePath: z.string().optional().describe("Path to a stage file, a demoreel output directory or a video (instead of `stage`)."),
+				baseDir: z.string().optional().describe("Directory for relative sources of `stage` (default: working directory)."),
+				outDir: z.string().optional().describe("Output directory (default: out/<name>)."),
+				record: z.boolean().optional().default(true).describe("Record scenario sources; false reuses earlier recordings."),
+				state: z.string().optional().describe("Optional Playwright storageState JSON file path for recording."),
+				fps: z.number().int().min(10).max(60).optional().default(30),
+				frames: z.number().int().min(4).max(32).optional().default(12).describe("Number of contact-sheet tiles (default 12)."),
+			}),
+			annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+		},
+		async (args, ctx) => {
+			const progress = makeProgressNotifier(ctx as ProgressCtx);
+			if (Boolean(args.stage) === Boolean(args.stagePath)) {
+				return { isError: true, content: [{ type: "text", text: "pass either `stage` or `stagePath`" }] };
+			}
+			const loaded = args.stagePath
+				? await loadStage(args.stagePath)
+				: { spec: parseStage(args.stage), baseDir: path.resolve(args.baseDir ?? "."), outDir: undefined };
+			const content = await stageResult(loaded.spec, {
+				baseDir: loaded.baseDir,
+				outDir: args.outDir ?? loaded.outDir,
+				record: args.record,
+				storageState: args.state,
+				frameRate: args.fps,
+				frames: args.frames,
+				onProgress: (p) => progress(p * 0.95, `Rendering ${Math.round(p)}%`),
+			});
+			progress(100, "Done");
+			return { content };
+		},
+	);
+
+	server.registerTool(
 		"rezoom",
 		{
 			title: "Tune zooms, idle trims, or keycap HUD without re-recording",
@@ -469,7 +556,11 @@ export function createMcpServer() {
 				speedRegions: res.timeline.speedRegions,
 			};
 			const content: ToolContent[] = [];
-			if (args.render) {
+			if (args.render && fs.existsSync(path.join(dir, "stage.json"))) {
+				const { spec, baseDir } = await loadStage(dir);
+				const onProgress = (p: number) => progress(p * 0.9, `Rendering ${Math.round(p)}%`);
+				content.push(...(await stageResult(spec, { baseDir, outDir: dir, frameRate: args.fps, frames: args.frames, onProgress }, summary)));
+			} else if (args.render) {
 				const rendered = await renderProject({
 					projectPath: res.projectPath,
 					frameRate: args.fps,

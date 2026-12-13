@@ -24,6 +24,8 @@ const quality: FlagSpec = { type: "string", value: "Q", description: "medium (72
 const verbose: FlagSpec = { type: "boolean", alias: "v", description: "print browser console output" };
 const frames: FlagSpec = { type: "number", alias: "n", value: "N", description: "contact sheet tiles (default 12)" };
 const framesheet: FlagSpec = { type: "string", value: "MODE", description: "auto (default: use framesheet if found) | off" };
+const gif: FlagSpec = { type: "boolean", description: "also export a palette-optimised GIF next to the MP4" };
+const sheet: FlagSpec = { type: "boolean", description: "write a contact sheet after rendering (default)" };
 const trimIdle: FlagSpec = { type: "boolean", description: "cut idle stretches (OpenScreen trim regions)" };
 
 export const COMMANDS: Record<string, CommandSpec> = {
@@ -34,8 +36,9 @@ export const COMMANDS: Record<string, CommandSpec> = {
 		flags: {
 			out: { type: "string", alias: "o", value: "DIR", description: "output directory (default out/<name>)" },
 			render: { type: "boolean", description: "render the MP4 (default; --no-render to only record)" },
-			gif: { type: "boolean", description: "also export a palette-optimised GIF next to the MP4" },
-			sheet: { type: "boolean", description: "write a contact sheet after rendering (default)" },
+			stage: { type: "boolean", description: "show the recording on a device in 3D (--no-stage: flat, even if the scenario sets one)" },
+			gif,
+			sheet,
 			gpu,
 			fps,
 			quality,
@@ -70,6 +73,27 @@ export const COMMANDS: Record<string, CommandSpec> = {
 			gpu,
 			fps,
 			quality,
+			verbose,
+		},
+	},
+	stage: {
+		usage: "stage <stage.json|ts|outdir|video>",
+		description: "show recordings on devices in 3D space, filmed by a moving camera, and render the MP4",
+		positionals: { min: 1, max: 1 },
+		flags: {
+			out: { type: "string", alias: "o", value: "DIR", description: "output directory (default out/<name>; an output directory renders into itself)" },
+			record: { type: "boolean", description: "record scenario sources (default; --no-record reuses earlier recordings)" },
+			frame: { type: "string", value: "KIND", description: "device of a single screen: auto | laptop | phone | none" },
+			background: { type: "string", value: "B", description: 'dark | light | "#rrggbb"' },
+			size: { type: "string", value: "WxH", description: "output size (default 1920x1080)" },
+			state: { type: "string", value: "FILE", description: "Playwright storageState JSON for recording" },
+			music: { type: "boolean", description: "play the stage's music (default; --no-music: none)" },
+			gif,
+			sheet,
+			gpu,
+			fps,
+			frames,
+			framesheet,
 			verbose,
 		},
 	},

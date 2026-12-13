@@ -28,7 +28,7 @@ const ZOOM_OUT_AFTER_MS = 1016;
 
 type Interval = [number, number];
 
-function mergeIntervals(list: Interval[]): Interval[] {
+export function mergeIntervals(list: Interval[]): Interval[] {
 	const sorted = list.filter(([a, b]) => b > a).sort((x, y) => x[0] - y[0]);
 	const out: Interval[] = [];
 	for (const iv of sorted) {

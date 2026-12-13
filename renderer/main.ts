@@ -12,6 +12,8 @@ import { calculateEffectiveSourceDimensions, calculateMp4ExportSettings, VideoEx
 import type { CursorRecordingData } from "@/native/contracts";
 import { getAspectRatioValue, getNativeAspectRatioValue } from "@/utils/aspectRatioUtils";
 
+import type { StageRequest } from "./stage";
+
 export interface RenderRequest {
 	project: unknown;
 	cursorData: CursorRecordingData | null;
@@ -41,6 +43,12 @@ async function probeVideo(url: string) {
 }
 
 const api = {
+	/** 3D stage (three.js), loaded only when used. */
+	async renderStage(req: StageRequest) {
+		const { renderStage } = await import("./stage");
+		return renderStage(req);
+	},
+
 	validate(project: unknown) {
 		const valid = validateProjectData(project);
 		const media = valid ? resolveProjectMedia(project as never) : null;

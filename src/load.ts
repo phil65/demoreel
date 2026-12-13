@@ -38,7 +38,12 @@ function pickScenario(mod: Record<string, unknown>, file: string): Scenario {
 	return s;
 }
 
-export async function loadScenario(file: string): Promise<Scenario> {
+export function loadScenario(file: string): Promise<Scenario> {
+	return loadModule(file, (mod) => pickScenario(mod, file));
+}
+
+/** Imports a TypeScript / JavaScript file and picks its export; works on every supported runtime. */
+export async function loadModule<T>(file: string, pick: (mod: Record<string, unknown>) => T): Promise<T> {
 	const abs = path.resolve(file);
 	// Cache-bust ESM import so long-running processes (e.g. `demoreel mcp`) reload edited scenarios.
 	const mtime = fs.existsSync(abs) ? Math.trunc(fs.statSync(abs).mtimeMs) : 0;
@@ -47,7 +52,7 @@ export async function loadScenario(file: string): Promise<Scenario> {
 	const native = !isTs(abs) || Boolean(versions.bun) || Boolean(versions.deno);
 	let firstError: unknown = null;
 	try {
-		return pickScenario(await import(url), file);
+		return pick(await import(url));
 	} catch (e) {
 		if (native || e instanceof DemoreelError) throw e;
 		firstError = e;
@@ -59,14 +64,14 @@ export async function loadScenario(file: string): Promise<Scenario> {
 		const api = (await import(pathToFileURL(tsx).href)) as {
 			tsImport: (spec: string, parent: string) => Promise<Record<string, unknown>>;
 		};
-		return pickScenario(await api.tsImport(url, import.meta.url), file);
+		return pick(await api.tsImport(url, import.meta.url));
 	}
 	const jiti = resolveFrom("jiti", dirs);
 	if (jiti) {
 		const { createJiti } = (await import(pathToFileURL(jiti).href)) as {
 			createJiti: (from: string) => { import: (id: string) => Promise<Record<string, unknown>> };
 		};
-		return pickScenario({ default: await createJiti(url).import(abs) }, file);
+		return pick(await createJiti(url).import(abs));
 	}
 	const code = (firstError as NodeJS.ErrnoException)?.code;
 	const msg = (firstError as Error)?.message ?? "";

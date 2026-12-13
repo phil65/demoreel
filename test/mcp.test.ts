@@ -30,6 +30,7 @@ describe("demoreel MCP server", () => {
 			"export_gif",
 			"inspect_frame",
 			"inspect_page",
+			"render_stage",
 			"rezoom",
 			"run_scenario",
 		]);

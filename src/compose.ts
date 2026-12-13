@@ -269,6 +269,21 @@ export function readTimeline(dir: string): Timeline {
 	return JSON.parse(fs.readFileSync(p, "utf8"));
 }
 
+/** The rendered video and marks of an output directory (a run's or a stage's). */
+export function outputFiles(dir: string): { name: string; video: string; marks: string } {
+	const stage = path.join(dir, "stage.json");
+	if (!fs.existsSync(path.join(dir, "timeline.json")) && fs.existsSync(stage)) {
+		const { name } = JSON.parse(fs.readFileSync(stage, "utf8")) as { name: string };
+		return { name, video: path.join(dir, `${name}.mp4`), marks: path.join(dir, "marks.json") };
+	}
+	const tl = readTimeline(dir);
+	return {
+		name: tl.scenario,
+		video: path.join(dir, tl.files?.video ?? `${tl.scenario}.mp4`),
+		marks: path.join(dir, tl.files?.marks ?? "marks.json"),
+	};
+}
+
 /** Re-derives zoom / idle regions, project and marks from an output dir's timeline.json. */
 export function rezoom(
 	dir: string,

@@ -67,6 +67,10 @@ demoreel inspect <url|scenario>   ARIA snapshot (+ optional --screenshot) of a p
     --screenshot FILE  --state FILE  --viewport 1280x800  --headed
 demoreel login <url>              sign in in headed Chromium and save storageState (default .demoreel/auth.json)
     --state FILE  --viewport 1280x800
+    --stage                           show it on a device in 3D (--no-stage: flat)
+demoreel stage <stage.json|ts|outdir|video>  one or more recordings on devices in 3D, with a moving camera
+    --out DIR  --no-record  --frame laptop|phone|none  --background dark|light|#rrggbb  --size 1920x1080
+    --state FILE  --no-music  --gif  --fps 30  --[no-]gpu
 demoreel render <project.openscreen> [--out FILE.mp4 --fps --quality --[no-]gpu]
 demoreel rezoom <outdir>          re-derive zooms / idle cuts / keycaps / marks from timeline.json
     --max-depth 4  --lead 350  --hold 800  --no-auto-zoom  --options JSON
@@ -91,6 +95,84 @@ Each run writes into `out/<name>/`:
 | `timeline.json` | what happened when: actions with target boxes, zoom / trim regions, captions, timings |
 | `marks.json` | the same in [framesheet's marks format](https://github.com/phil65/framesheet/blob/main/schema/marks.schema.json), in rendered-video coordinates |
 | `framesheet/` or `<name>.sheet.png` | contact sheet for review |
+
+## 3D stage: devices and a moving camera
+
+Show the recording on a laptop, a phone or a floating panel in a small studio, filmed by a camera
+that follows the recorded clicks:
+
+![laptop and phone on a 3D stage, the camera moves between them](docs/assets/stage-demo.gif)
+
+[MP4](docs/assets/stage-demo.mp4) · made from
+[examples/stage/laptop-and-phone.stage.json](examples/stage/laptop-and-phone.stage.json)
+
+```bash
+npx @phil65/demoreel run add-task.scenario.ts --stage     # any scenario, no changes needed
+npx @phil65/demoreel stage out/add-task                   # an existing recording, no re-recording
+npx @phil65/demoreel stage clip.mp4 --frame phone         # any video or image
+```
+
+Set it in the scenario with `stage: true`, or with options: `stage: { frame: "laptop", background: "light" }`.
+
+**Several screens** are described in a stage file. It is plain data: JSON (with completion through
+`$schema`), or the same object in TypeScript via `export default defineStage({ ... })`.
+
+```json
+{
+  "$schema": "https://raw.githubusercontent.com/phil65/demoreel/main/schema/stage.schema.json",
+  "screens": {
+    "laptop": { "source": "./laptop.scenario.ts" },
+    "phone": { "source": "./phone.scenario.ts", "startAt": "laptop:add task" }
+  },
+  "camera": [
+    { "at": 0, "focus": "all", "yaw": -18 },
+    { "at": 1200, "focus": "laptop", "follow": true },
+    { "at": "phone:start", "focus": "phone" },
+    { "at": "phone:complete", "target": "complete", "zoom": 2 },
+    { "at": "end", "focus": "all", "yaw": 14 }
+  ]
+}
+```
+
+```bash
+npx @phil65/demoreel stage demo.stage.json                # records both, renders out/demo/demo.mp4
+npx @phil65/demoreel stage demo.stage.json --no-record    # after editing the scene: reuse the recordings
+```
+
+| `screens.<name>` | |
+| --- | --- |
+| `source` | scenario file (recorded first), demoreel output directory, video or image |
+| `frame` | `auto` (phone if upright, else laptop), `laptop`, `phone`, `none` (a floating panel) |
+| `startAt`, `startOffset` | when it starts playing: ms, `"laptop:add task"` (once that action is done), `"laptop:end"`. Before that it shows its first frame, afterwards its last one |
+| `cursor`, `gloss` | draw the cursor (default: not on phones), glass reflection `0..1` |
+| `position`, `yaw`, `scale` | override the automatic arrangement (left to right in the order given) |
+
+| `camera[]` | |
+| --- | --- |
+| `at`, `offset` | ms, an action's label (the camera arrives in time for it), `"<screen>:start"`, `"<screen>:end"`, `"end"` |
+| `focus` | a screen, or `all` |
+| `target` | label of an action: look at the element it used |
+| `follow` | follow the recorded actions on that screen until the next cue |
+| `zoom`, `yaw`, `pitch` | `1` fits the screen; angles in degrees (from the right / from above) |
+
+Without `camera` (or with `"auto"`) the camera opens wide, follows the actions screen by screen and
+closes wide. Other settings: `size` (default 1920x1080), `background` (`dark`, `light`, `"#rrggbb"`),
+`reflection`, `drift`, `captions`, `durationMs`, `music`, `name`.
+
+Good to know:
+
+- Captions, keycaps and the watermark stay flat and sharp on top; cursor, arrows, blurs and images
+  stick to the screen. Voiceover, music and `trimIdle` work as usual. `look`'s wallpaper, padding
+  and crop belong to the flat video and are not used.
+- `marks.json` holds positions as seen by the 3D camera, so contact sheets and framesheet checks
+  keep working. The run prints a warning if a click happens outside the picture.
+- The camera gets close to the screen: record larger than the output for crisp text, e.g.
+  `viewport: { width: 2560, height: 1440 }, cssZoom: 2`. The automatic camera keeps its distance
+  if a recording is too small; your own cues only get a warning.
+- The result is `<name>.mp4` plus a resolved `stage.json`: edit that and run
+  `demoreel stage out/<name>` to render again without recording. An `.openscreen` project cannot
+  hold a 3D scene; each recording still has its own flat one.
+- Recordings are separate clips on a shared clock; two pages are not recorded live together.
 
 ## Scene API
 
@@ -127,7 +209,7 @@ JSON, relative to the scenario file), `colorScheme`, `seed`, `pacing`
 (`speed`, `beforeAction`, `afterClick`, `typeDelay`, ...), `zoom` (see below), `look`
 (`wallpaper`, `padding`, `borderRadius`, `shadowIntensity`, `showBlur`, `crop`, `aspectRatio`,
 `captionPosition`, `captionFontSize`, `captionAnimation`, `showKeys`, `watermark`), `cursor` (`size`, `clickBounce`, `smoothing`, `motionBlur`,
-`show`), `clickRipple`, `trimIdle` (`true` or `{ minMs, keepMs, mode, speed, ignoreFrames }`),
+`show`), `stage` (see [3D stage](#3d-stage-devices-and-a-moving-camera)), `clickRipple`, `trimIdle` (`true` or `{ minMs, keepMs, mode, speed, ignoreFrames }`),
 `voice` (`{ provider: "edge" | "openai" | "elevenlabs" | "gemini" | "cartesia" | "deepgram", voice, model, language, speed, pitch, volume, instructions, gapMs, padMs, captions: "vtt" | "burned" | "off", cacheDir }`),
 `music` (`"./bed.mp3"`, `"https://..."`, or `{ src?, provider?: "elevenlabs" | "gemini", prompt?, model?, instrumental?, volume?, duck?, fadeInMs?, fadeOutMs?, loop?, startOffsetMs?, cacheDir? }`).
 
@@ -179,7 +261,7 @@ Override on the CLI or MCP without editing the scenario: `--music ./bed.mp3`, `-
 
 Library: `recordScenario`, `dryRunScenario`, `resolveStorageState`, `deriveZoomRegions`,
 `deriveIdleRegions`, `buildProject`, `buildCursorData`, `buildMarks`, `renderProject`,
-`validateProject`, `rezoom`, `reviewSheet`, `extractFrame`, `exportGif`, `createMcpServer`,
+`validateProject`, `defineStage`, `loadStage`, `renderStage`, `rezoom`, `reviewSheet`, `extractFrame`, `exportGif`, `createMcpServer`,
 all typed (`dist/index.d.ts`).
 
 ### Inspect before you script
@@ -267,7 +349,7 @@ inline PNG screenshots, contact sheets, and full-res frames plus live render pro
 }
 ```
 
-Tools exposed: `doctor`, `inspect_page`, `dry_run_scenario`, `run_scenario`, `rezoom`,
+Tools exposed: `doctor`, `inspect_page`, `dry_run_scenario`, `run_scenario`, `render_stage`, `rezoom`,
 `inspect_frame`, and `export_gif`.
 
 ### Agent skill

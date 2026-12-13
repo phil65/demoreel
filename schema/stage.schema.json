@@ -1,0 +1,285 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/phil65/demoreel/main/schema/stage.schema.json",
+  "title": "demoreel stage",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "name": {
+      "description": "Output file stem (default: the stage file's name).",
+      "type": "string",
+      "pattern": "^[\\w][\\w .-]*$"
+    },
+    "size": {
+      "description": "Output size in px (default 1920x1080).",
+      "type": "object",
+      "properties": {
+        "width": {
+          "type": "integer",
+          "minimum": 64,
+          "maximum": 3840
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 64,
+          "maximum": 3840
+        }
+      },
+      "required": [
+        "width",
+        "height"
+      ],
+      "additionalProperties": false
+    },
+    "background": {
+      "description": "Studio: \"dark\" (default), \"light\", or a \"#rrggbb\" colour.",
+      "type": "string",
+      "pattern": "^(dark|light|#[0-9a-fA-F]{6})$"
+    },
+    "reflection": {
+      "description": "How strongly the floor mirrors the devices (0-1).",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "drift": {
+      "description": "Slow idle camera motion (default 1, 0 = none).",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 4
+    },
+    "screens": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[A-Za-z][\\w-]*$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Scenario file (recorded first), demoreel output directory, video or image; relative to the stage file."
+          },
+          "frame": {
+            "description": "Device around the screen (default \"auto\": phone if upright, else laptop).",
+            "type": "string",
+            "enum": [
+              "auto",
+              "none",
+              "laptop",
+              "phone"
+            ]
+          },
+          "gloss": {
+            "description": "Glass reflection at flat viewing angles (default 0.5).",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "cursor": {
+            "description": "Draw the mouse cursor (default: yes, but not on phones).",
+            "type": "boolean"
+          },
+          "startAt": {
+            "description": "When the recording starts playing (default 0), e.g. 2200 or \"laptop:add task\" (once that action is done).",
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "string",
+                "minLength": 1
+              }
+            ]
+          },
+          "startOffset": {
+            "description": "Shift in ms relative to `startAt`.",
+            "type": "number"
+          },
+          "position": {
+            "description": "Where the device stands: [x, y, z], floor y = 0 (default: arranged automatically).",
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "items": false,
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "yaw": {
+            "description": "Turns the device (degrees).",
+            "type": "number"
+          },
+          "scale": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 5
+          }
+        },
+        "required": [
+          "source"
+        ],
+        "additionalProperties": false
+      },
+      "description": "The screens, left to right."
+    },
+    "camera": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "auto"
+        },
+        {
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "at": {
+                "anyOf": [
+                  {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                ],
+                "description": "Stage time in ms, or a recorded moment: an action's label (\"add task\"), \"<screen>:<label>\", \"<screen>:start\", \"<screen>:end\" or \"end\"."
+              },
+              "offset": {
+                "type": "number",
+                "description": "Shift in ms relative to `at` (negative = earlier)."
+              },
+              "focus": {
+                "description": "Screen to look at, or \"all\" (default: the screen of `at` / `target`, else \"all\").",
+                "type": "string"
+              },
+              "target": {
+                "description": "Label of a recorded action: look at the element it used.",
+                "type": "string"
+              },
+              "follow": {
+                "description": "Follow the recorded actions on the focused screen until the next cue.",
+                "type": "boolean"
+              },
+              "zoom": {
+                "description": "1 = the whole screen fits the picture (default; 1.8 with `target`).",
+                "type": "number",
+                "minimum": 0.2,
+                "maximum": 8
+              },
+              "yaw": {
+                "description": "Camera angle in degrees; positive looks from the right.",
+                "type": "number",
+                "minimum": -75,
+                "maximum": 75
+              },
+              "pitch": {
+                "description": "Camera angle in degrees; positive looks from above.",
+                "type": "number",
+                "minimum": -20,
+                "maximum": 75
+              }
+            },
+            "required": [
+              "at"
+            ],
+            "additionalProperties": false,
+            "description": "The camera glides to this view at the given moment (and arrives just in time for a labelled action)."
+          }
+        }
+      ],
+      "description": "\"auto\" (default): opening shot, follow the recorded actions screen by screen, closing shot."
+    },
+    "captions": {
+      "description": "Extra captions (the recordings' own captions are always shown).",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1
+          },
+          "at": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "string",
+                "minLength": 1
+              }
+            ],
+            "description": "Stage time in ms, or a recorded moment: an action's label (\"add task\"), \"<screen>:<label>\", \"<screen>:start\", \"<screen>:end\" or \"end\"."
+          },
+          "offset": {
+            "type": "number",
+            "description": "Shift in ms relative to `at` (negative = earlier)."
+          },
+          "duration": {
+            "type": "number",
+            "minimum": 100
+          }
+        },
+        "required": [
+          "text",
+          "at"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "durationMs": {
+      "description": "Length of the video (default: until the last recording ends).",
+      "type": "number",
+      "minimum": 100
+    },
+    "music": {
+      "description": "Music bed: file, URL or config, as in a scenario (default: that of the first recording with one).",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "src": {
+              "type": "string"
+            },
+            "provider": {
+              "type": "string",
+              "enum": [
+                "elevenlabs",
+                "gemini"
+              ]
+            },
+            "prompt": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": {}
+        }
+      ]
+    }
+  },
+  "required": [
+    "screens"
+  ],
+  "additionalProperties": false
+}

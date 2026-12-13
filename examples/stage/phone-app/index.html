@@ -1,0 +1,21 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Tasklet mobile</title><style>
+*{box-sizing:border-box}body{margin:0;height:100vh;font:15px/1.4 system-ui,sans-serif;background:#f6f7fb;color:#1d1f2b;overflow:hidden}
+.status{display:flex;justify-content:space-between;padding:14px 26px 6px;font-weight:600;font-size:14px}
+header{padding:18px 20px 12px;display:flex;align-items:center;gap:12px}.logo{width:34px;height:34px;border-radius:10px;background:linear-gradient(135deg,#5b5bd6,#c0589b)}
+h1{font-size:26px;margin:0}.sub{color:#6b6f85;padding:0 20px 12px}ul{list-style:none;margin:0;padding:0 16px}
+li{display:flex;align-items:center;gap:14px;background:#fff;border:1px solid #e4e6ef;border-radius:16px;padding:18px 16px;margin-bottom:10px;font-size:16px;transition:background .5s}
+li.in{animation:in .5s cubic-bezier(.2,.9,.3,1.1);background:#fff7d6}@keyframes in{from{transform:translateY(-30px);opacity:0}}
+.check{width:24px;height:24px;border:2px solid #c5c8d8;border-radius:8px;flex:none;display:grid;place-items:center;color:#fff;font-weight:700}
+.done .check{background:#5b5bd6;border-color:#5b5bd6}.done .t{text-decoration:line-through;color:#6b6f85}small{display:block;color:#6b6f85}
+.toast{position:fixed;left:12px;right:12px;top:12px;background:#1d1f2bf2;color:#fff;border-radius:20px;padding:16px 18px;display:flex;gap:12px;align-items:center;transform:translateY(-140%);transition:transform .55s cubic-bezier(.2,.9,.3,1.1)}
+.toast.on{transform:none}.tap{position:fixed;width:56px;height:56px;margin:-28px;border-radius:50%;background:#5b5bd655;animation:tap .6s ease-out forwards;pointer-events:none}@keyframes tap{from{transform:scale(.3)}to{transform:scale(1.5);opacity:0}}
+</style></head><body><div class="status"><span>9:41</span><span>5G</span></div><header><div class="logo"></div><h1>Tasklet</h1></header><div class="sub" id="sub">3 open tasks</div>
+<ul id="l"><li><span class="check"></span><span class="t">Review onboarding flow<small>Ben</small></span></li><li><span class="check"></span><span class="t">Fix flaky login test<small>Chen</small></span></li><li><span class="check"></span><span class="t">Plan Q3 roadmap<small>Dara</small></span></li></ul>
+<div class="toast" id="toast"><div class="logo"></div><div><b>New task from Phil</b><br>Ship the demo video</div></div>
+<script>
+const sub=document.getElementById("sub"),count=()=>sub.textContent=document.querySelectorAll("li:not(.done)").length+" open tasks";
+const wire=li=>li.onclick=()=>{li.classList.toggle("done");li.querySelector(".check").textContent=li.classList.contains("done")?"✓":"";count()};
+document.querySelectorAll("li").forEach(wire);
+window.incoming=()=>{toast.classList.add("on");setTimeout(()=>{const li=document.createElement("li");li.className="in";li.id="new";li.innerHTML='<span class="check"></span><span class="t">Ship the demo video<small>Phil</small></span>';wire(li);l.prepend(li);count();setTimeout(()=>li.classList.remove("in"),1600)},500);setTimeout(()=>toast.classList.remove("on"),2200)};
+addEventListener("pointerdown",e=>{const d=document.createElement("div"),z=+getComputedStyle(document.documentElement).zoom||1;d.className="tap";d.style.left=e.clientX/z+"px";d.style.top=e.clientY/z+"px";document.body.append(d);setTimeout(()=>d.remove(),700)});
+</script></body></html>

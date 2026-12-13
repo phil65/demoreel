@@ -1,6 +1,6 @@
 ---
 name: demoreel
-description: Make or improve a product demo video with demoreel (Playwright scenario -> auto cursor + auto zoom -> MP4 via OpenScreen). Use when asked to record a demo, screencast or walkthrough video of a web app, or to fix pacing, zoom or captions of one.
+description: Make or improve a product demo video with demoreel (Playwright scenario -> auto cursor + auto zoom -> MP4 via OpenScreen). Use when asked to record a demo, screencast or walkthrough video of a web app, to show one on a laptop or phone in 3D with a moving camera, or to fix pacing, zoom or captions of one.
 ---
 
 # demoreel: the demo video loop
@@ -166,7 +166,40 @@ npx @phil65/demoreel rezoom out/checkout --no-auto-zoom --render      # only exp
 
 Changes to actions, captions, pacing, selectors or `look` need `demoreel run` again.
 
-## 7. Repeat
+## 7. 3D stage (optional): devices and a moving camera
+
+For a product-film look, show the recording on a laptop, phone or floating panel in a 3D studio.
+Good for landing pages, launches and "works on desktop and phone"; keep the flat video for
+tutorials where every detail must be readable.
+
+```bash
+npx @phil65/demoreel run demo.scenario.ts --stage          # or `stage: true` in the scenario
+npx @phil65/demoreel stage out/demo                        # an existing recording, video or image
+npx @phil65/demoreel stage scene.stage.json                # several screens, own camera
+```
+
+```json
+{
+  "$schema": "https://raw.githubusercontent.com/phil65/demoreel/main/schema/stage.schema.json",
+  "screens": {
+    "laptop": { "source": "./laptop.scenario.ts" },
+    "phone": { "source": "./phone.scenario.ts", "startAt": "laptop:add task" }
+  }
+}
+```
+
+- Start without `camera`: it opens wide, follows the recorded actions screen by screen and closes
+  wide. Add `camera` cues only to change that: `{ "at": "laptop:add task", "target": "add task" }`,
+  `{ "at": "phone:start", "focus": "phone", "follow": true }`, `{ "at": "end", "focus": "all" }`.
+- Refer to actions by label (`{ label: "add task" }` in the scenario), not by milliseconds, so the
+  scene survives a re-recording. A wrong label prints the known ones.
+- Record larger than the output (`viewport: 2560x1440, cssZoom: 2`; phones `780x1688, cssZoom: 2`)
+  and act on warnings about magnified recordings or clicks outside the picture.
+- Change the scene without recording again: edit `out/<name>/stage.json`, then
+  `demoreel stage out/<name>` (or `--no-record` with the original file).
+- MCP: `render_stage` takes the scene as data (`stage`) or a path (`stagePath`).
+
+## 8. Repeat
 
 Inspect -> dry-run -> run -> sheet -> fix the worst problem -> run again, until the sheet has no findings you can
 fix and every tile shows what its caption says. Report the final MP4 path, its duration and

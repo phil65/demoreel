@@ -504,12 +504,13 @@ export class Scene {
 		await this.page
 			.evaluate(
 				(o) => {
+					const z = Number.parseFloat(getComputedStyle(document.documentElement).zoom) || 1;
 					const d = document.createElement("div");
 					d.setAttribute("data-demoreel-ripple", "");
 					d.style.cssText = [
 						"position:fixed",
-						`left:${o.x}px`,
-						`top:${o.y}px`,
+						`left:${o.x / z}px`,
+						`top:${o.y / z}px`,
 						`width:${o.size}px`,
 						`height:${o.size}px`,
 						"border-radius:9999px",
@@ -890,7 +891,10 @@ export class Scene {
 		const dimAlpha = opts.dim === true ? 0.55 : typeof opts.dim === "number" ? Math.min(0.95, Math.max(0, opts.dim)) : 0;
 		await loc.evaluate(
 			(el, o) => {
-				const r = el.getBoundingClientRect();
+				// Lengths inside a zoomed page (cssZoom) are scaled, rects are not.
+				const z = Number.parseFloat(getComputedStyle(document.documentElement).zoom) || 1;
+				const rect = el.getBoundingClientRect();
+				const r = { left: rect.left / z, top: rect.top / z, width: rect.width / z, height: rect.height / z };
 				const d = document.createElement("div");
 				d.setAttribute("data-demoreel-highlight", "");
 				const glow = `0 0 0 4px color-mix(in srgb, ${o.color} 30%, transparent), 0 0 24px 4px color-mix(in srgb, ${o.color} 45%, transparent)`;
