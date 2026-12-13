@@ -104,12 +104,13 @@ describe.skipIf(!enabled || !render)("integration: colours", () => {
 		});
 		const rec = await recordScenario(scenario, { outDir: out, scenarioFile: file });
 		const r = await renderProject({ projectPath: rec.projectPath, quality: "source", frameRate: 30, log: () => {} });
-		const frame = spawnSync("ffmpeg", ["-v", "error", "-ss", "0.3", "-i", r.outputPath, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]);
+		const frame = spawnSync("ffmpeg", ["-v", "error", "-ss", "0.3", "-i", r.outputPath, "-sws_flags", "accurate_rnd+full_chroma_int", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]);
 		const px = (x: number, y: number) => [...frame.stdout.subarray((y * 640 + x) * 3, (y * 640 + x) * 3 + 3)];
-		const near = (got: number[], want: number[]) =>
-			got.forEach((v, i) => expect(Math.abs(v - want[i]), `${got} vs ${want}`).toBeLessThanOrEqual(5));
-		near(px(160, 180), [0xf6, 0xf7, 0xfb]);
-		near(px(480, 180), [0x5b, 0x5b, 0xd6]);
+		const near = (got: number[], want: number[], tolerance: number) =>
+			got.forEach((v, i) => expect(Math.abs(v - want[i]), `${got} vs ${want}`).toBeLessThanOrEqual(tolerance));
+		near(px(160, 180), [0xf6, 0xf7, 0xfb], 5);
+		// H.264 encoders round saturated colours differently (the range bug shifts blue by 18).
+		near(px(480, 180), [0x5b, 0x5b, 0xd6], 8);
 	}, 600_000);
 });
 
