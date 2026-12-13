@@ -110,8 +110,13 @@ const overlapArea = (a: NormRect, b: { x: number; y: number; w: number; h: numbe
  * Resolves `captionPosition: "auto"`: bottom, unless the caption would cover a target active
  * while it is shown (with 400 ms slack); then top, if that overlaps less.
  */
-export function placeCaptions(captions: Caption[], targets: TargetRect[], position: LookOptions["captionPosition"]): Caption[] {
+export function placeCaptions(
+	captions: Caption[],
+	targets: TargetRect[],
+	wanted: LookOptions["captionPosition"] | ((c: Caption) => LookOptions["captionPosition"]),
+): Caption[] {
 	const placed = captions.map((c) => {
+		const position = typeof wanted === "function" ? wanted(c) : wanted;
 		if (position !== "auto") return { ...c, position };
 		const active = targets.filter((t) => t.endMs >= c.startMs - 400 && t.startMs <= c.endMs + 400);
 		const cost = (p: "top" | "bottom") => {

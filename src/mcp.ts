@@ -80,15 +80,18 @@ const logStderr = (msg: string) => console.error(msg);
 /** Renders a stage and reviews it: summary for the tool result plus the contact sheet. */
 async function stageResult(
 	spec: StageSpec,
-	opts: RenderStageOptions & { frames?: number },
+	opts: RenderStageOptions & { frames?: number; gif?: boolean },
 	extra: Record<string, unknown> = {},
 ): Promise<ToolContent[]> {
-	const { marks, marksPath, ...r } = await renderStage(spec, { ...opts, log: logStderr });
-	const sheet = await reviewSheet(r.outputPath, { outDir: r.outDir, marks: marksPath, frames: opts.frames, log: logStderr });
+	const { marks, marksPath, outputPath, ...r } = await renderStage(spec, { ...opts, log: logStderr });
+	const gif = opts.gif ? await exportGif(outputPath) : undefined;
+	const sheet = await reviewSheet(outputPath, { outDir: r.outDir, marks: marksPath, frames: opts.frames, log: logStderr });
 	const camera = marks.regions.filter((m) => m.kind === "camera").map((m) => `${m.start}s ${m.label}`);
 	const summary = {
 		...extra,
 		...r,
+		videoPath: outputPath,
+		...(gif ? { gifPath: gif.outputPath, gifBytes: gif.bytes } : {}),
 		marksPath,
 		camera,
 		sheetPath: sheet.sheet,
@@ -393,15 +396,12 @@ export function createMcpServer() {
 						outDir,
 						frameRate: args.fps,
 						frames: args.frames,
+						gif: args.gif,
 						...(effectiveMusic ? { music: effectiveMusic } : {}),
 						onProgress: (p) => progress(15 + p * 0.75, `Rendering ${Math.round(p)}%`),
 					},
 					summary,
 				);
-				if (args.gif) {
-					progress(92, "Exporting GIF...");
-					await exportGif(path.join(outDir, `${scenario.name}.mp4`));
-				}
 				content.push(...staged);
 			} else if (args.render) {
 				fs.rmSync(path.join(outDir, "stage.json"), { force: true }); // of an earlier run with a stage
@@ -494,9 +494,10 @@ export function createMcpServer() {
 			}
 			const loaded = args.stagePath
 				? await loadStage(args.stagePath)
-				: { spec: parseStage(args.stage), baseDir: path.resolve(args.baseDir ?? "."), outDir: undefined };
+				: { spec: parseStage(args.stage), baseDir: path.resolve(args.baseDir ?? "."), outDir: undefined, file: undefined };
 			const content = await stageResult(loaded.spec, {
 				baseDir: loaded.baseDir,
+				file: loaded.file,
 				outDir: args.outDir ?? loaded.outDir,
 				record: args.record,
 				storageState: args.state,
@@ -557,9 +558,9 @@ export function createMcpServer() {
 			};
 			const content: ToolContent[] = [];
 			if (args.render && fs.existsSync(path.join(dir, "stage.json"))) {
-				const { spec, baseDir } = await loadStage(dir);
+				const { spec, baseDir, file } = await loadStage(dir);
 				const onProgress = (p: number) => progress(p * 0.9, `Rendering ${Math.round(p)}%`);
-				content.push(...(await stageResult(spec, { baseDir, outDir: dir, frameRate: args.fps, frames: args.frames, onProgress }, summary)));
+				content.push(...(await stageResult(spec, { baseDir, file, outDir: dir, frameRate: args.fps, frames: args.frames, onProgress }, summary)));
 			} else if (args.render) {
 				const rendered = await renderProject({
 					projectPath: res.projectPath,

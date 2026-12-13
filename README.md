@@ -63,11 +63,11 @@ npx @phil65/demoreel doctor                  # checks Chromium, ffmpeg, GPU, fra
 demoreel run <scenario.ts|js>     record, write project, render MP4, contact sheet
     --out DIR  --no-render  --gif  --dry-run  --state FILE  --fps 30  --quality medium|good|source
     --[no-]gpu  --trim-idle  --speed 1.5  --viewport 1280x720  --headed  -n 12  --framesheet auto|off
+    --stage (3D, see below; --no-stage: flat)
 demoreel inspect <url|scenario>   ARIA snapshot (+ optional --screenshot) of a page or scenario end state
     --screenshot FILE  --state FILE  --viewport 1280x800  --headed
 demoreel login <url>              sign in in headed Chromium and save storageState (default .demoreel/auth.json)
     --state FILE  --viewport 1280x800
-    --stage                           show it on a device in 3D (--no-stage: flat)
 demoreel stage <stage.json|ts|outdir|video>  one or more recordings on devices in 3D, with a moving camera
     --out DIR  --no-record  --frame laptop|phone|none  --background dark|light|#rrggbb  --size 1920x1080
     --state FILE  --no-music  --gif  --fps 30  --[no-]gpu
@@ -101,7 +101,7 @@ Each run writes into `out/<name>/`:
 Show the recording on a laptop, a phone or a floating panel in a small studio, filmed by a camera
 that follows the recorded clicks:
 
-![laptop and phone on a 3D stage, the camera moves between them](docs/assets/stage-demo.gif)
+![laptop and phone on a 3D stage, the camera moves between them](docs/assets/stage-demo.webp)
 
 [MP4](docs/assets/stage-demo.mp4) · made from
 [examples/stage/laptop-and-phone.stage.json](examples/stage/laptop-and-phone.stage.json)
@@ -170,7 +170,8 @@ Good to know:
   `viewport: { width: 2560, height: 1440 }, cssZoom: 2`. The automatic camera keeps its distance
   if a recording is too small; your own cues only get a warning.
 - The result is `<name>.mp4` plus a resolved `stage.json`: edit that and run
-  `demoreel stage out/<name>` to render again without recording. An `.openscreen` project cannot
+  `demoreel stage out/<name>` to render again without recording. Your own stage file is
+  never changed. An `.openscreen` project cannot
   hold a 3D scene; each recording still has its own flat one.
 - Recordings are separate clips on a shared clock; two pages are not recorded live together.
 

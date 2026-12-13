@@ -22,6 +22,7 @@ import {
 	DEFAULT_LOOK,
 	imageAnnotations,
 	keycapAnnotations,
+	type LookOptions,
 } from "./project.ts";
 import { recordScenario } from "./record.ts";
 import { type CursorStyle, withRendererPage } from "./render.ts";
@@ -46,6 +47,7 @@ import {
 	type View,
 } from "./stage-camera.ts";
 import { parseStage, type StageCue, type StageMoment, type StageSpec, STAGE_SCHEMA_URL } from "./stage-spec.ts";
+import { lintVoiceCues } from "./voice.ts";
 import type { ActionRecord, Box, Caption, CursorSample, SpeedRegion, TrimRegion, VoiceCue } from "./types.ts";
 
 /** What a screen shows, loaded from disk. */
@@ -106,11 +108,14 @@ export interface PlannedStage {
 	warnings: string[];
 }
 
-const CLOSING_MS = 1600;
+/** The video goes on at least this long after the last camera cue, so the move can finish. */
+const CLOSING_MS = 2100;
 const IMAGE_MS = 5000;
 /** The camera leaves this long before a labelled action, so it has arrived when it happens. */
 const CUE_LEAD_MS = 1000;
 const ZOOM_LEAD_MS = 700;
+/** A view shorter than this is not worth a camera move. */
+const MIN_VIEW_MS = 600;
 /** Largest magnification of a recording that still looks sharp. */
 const SHARP = 1.3;
 
@@ -203,7 +208,7 @@ export function planStage(spec: StageSpec, loaded: Record<string, LoadedScreen>,
 
 	function autoCues(): StageCue[] {
 		const order = [...ids].sort((a, b) => startOf(a) - startOf(b));
-		const end: StageCue = { at: "end", offset: -500, focus: "all", yaw: 14, pitch: 8 };
+		const end: StageCue = { at: "end", offset: -Math.min(500, contentEnd() * 0.1), focus: "all", yaw: 14, pitch: 8 };
 		const opening: StageCue = { at: 0, focus: "all", yaw: -18, pitch: 11 };
 		const together = order.length > 1 && startOf(order[order.length - 1]) - startOf(order[0]) < 500;
 		// Several screens playing at once: stay wide, there is no single subject.
@@ -211,8 +216,8 @@ export function planStage(spec: StageSpec, loaded: Record<string, LoadedScreen>,
 		return [
 			opening,
 			...order.map((id, i): StageCue => {
-				// The opening shot stands for a moment, but the first screen gets its turn before the second.
-				const next = order[1] === undefined ? Number.POSITIVE_INFINITY : startOf(order[1]);
+				// The opening shot stands for a moment, but leaves the first screen its turn.
+				const next = order[1] === undefined ? contentEnd() : startOf(order[1]);
 				return { at: i === 0 ? Math.min(startOf(id) + 1200, next * 0.4) : startOf(id), focus: id, follow: true };
 			}),
 			end,
@@ -231,7 +236,7 @@ export function planStage(spec: StageSpec, loaded: Record<string, LoadedScreen>,
 		})
 		.sort((a, b) => a.atMs - b.atMs);
 	const lastCue = timed[timed.length - 1].atMs;
-	const durationMs = spec.durationMs ?? Math.max(contentEnd(), lastCue) + (isAuto ? CLOSING_MS : 0);
+	const durationMs = spec.durationMs ?? Math.max(contentEnd(), lastCue + CLOSING_MS);
 
 	const push = (atMs: number, view: View, label: string, closeUp?: { id: string; at: Vec3 }) => {
 		const key = { atMs, view };
@@ -254,7 +259,9 @@ export function planStage(spec: StageSpec, loaded: Record<string, LoadedScreen>,
 			focus = hit.id;
 			uv = uvOf(hit.id, box);
 		}
-		if (focus === undefined && typeof cue.at === "string") focus = scoped(cue.at)[0];
+		if (focus === undefined && typeof cue.at === "string" && cue.at !== "end") {
+			focus = scoped(cue.at)[0] ?? findAction(cue.at, `${where}.at`, ids).id;
+		}
 		if (focus === undefined || focus === "all") {
 			if (cue.follow) throw new DemoreelError(`${where}.follow needs a screen`, `add focus: "${ids[0]}"`);
 			const view = frameView(everything, cue.yaw ?? -18, cue.pitch ?? 10, aspect);
@@ -269,28 +276,30 @@ export function planStage(spec: StageSpec, loaded: Record<string, LoadedScreen>,
 		const base = screenView(plane, { ...uv, yaw, pitch, zoom }, aspect);
 		push(atMs, base, `camera ${id}${cue.target ? ` ${cue.target}` : ""}`, { id, at: uv ? pointOnScreen(plane, uv.u, uv.v) : plane.center });
 		if (!cue.follow) return;
-		for (const z of closeViews(loaded[id])) {
-			const start = toStage(id, z.startMs) - ZOOM_LEAD_MS;
-			const end = toStage(id, z.endMs);
-			if (end <= atMs || start >= until) continue;
+		// Close-ups in order, each starting a little before its action, but not before the previous one is done.
+		let from = atMs;
+		const views = closeViews(loaded[id]).flatMap((z) => {
+			const endMs = Math.min(until, toStage(id, z.endMs));
+			const startMs = Math.max(from, toStage(id, z.startMs) - ZOOM_LEAD_MS);
+			if (toStage(id, z.startMs) >= until || endMs - startMs < MIN_VIEW_MS) return [];
+			from = Math.max(startMs + MIN_VIEW_MS, toStage(id, z.doneMs));
+			return [{ z, startMs, endMs }];
+		});
+		views.forEach(({ z, startMs, endMs }, n) => {
 			// Aim a little towards the middle of the screen: more context, less empty studio.
-			const at = { u: z.u + (0.5 - z.u) * 0.2, v: z.v + (0.5 - z.v) * 0.2 };
-			const point = pointOnScreen(plane, at.u, at.v);
-			const view = screenView(plane, { ...at, yaw: yaw * 0.6, pitch, zoom: zoom * z.zoom }, aspect);
+			const u = z.u + (0.5 - z.u) * 0.2;
+			const v = z.v + (0.5 - z.v) * 0.2;
+			const point = pointOnScreen(plane, u, v);
+			const view = screenView(plane, { u, v, yaw: yaw * 0.6, pitch, zoom: zoom * z.zoom }, aspect);
 			// Don't go closer on its own than the recording stays sharp.
 			const tooClose = magnification(view, point, plane, loaded[id].width, height) / SHARP;
 			if (tooClose > 1) view.distance = Math.min(view.distance * tooClose, Math.max(base.distance, view.distance));
-			push(Math.max(atMs, start), view, `camera ${id} ${z.label}`, { id, at: point });
-			if (end < until) push(end, base, `camera ${id}`);
-		}
+			push(startMs, view, `camera ${id} ${z.label}`, { id, at: point });
+			// Step back only if there is time for it before the next view.
+			const next = views[n + 1]?.startMs ?? until;
+			if (next - endMs >= MIN_VIEW_MS) push(endMs, base, `camera ${id}`);
+		});
 	});
-	// A return to the wide view that the next close-up would interrupt right away is dropped.
-	for (let i = keys.length - 2; i > 0; i--) {
-		if (spans[i].label.split(" ").length === 2 && keys[i + 1].atMs - keys[i].atMs < 900 && spans[i + 1].label.startsWith(`${spans[i].label} `)) {
-			keys.splice(i, 1);
-			spans.splice(i, 1);
-		}
-	}
 
 	const frameCount = Math.max(1, Math.round((durationMs / 1000) * fps));
 	const track = cameraPath(keys, frameCount, fps, spec.drift ?? 1);
@@ -345,7 +354,7 @@ export function planStage(spec: StageSpec, loaded: Record<string, LoadedScreen>,
 	const sec = (ms: number) => Math.round(Math.min(endS, Math.max(0, ms / 1000)) * 1000) / 1000;
 	const box = (r: NormRect) => ({ x: r4(r.x), y: r4(r.y), w: r4(r.w), h: r4(r.h) });
 	const prefix = (id: string) => (ids.length > 1 ? `${id}: ` : "");
-	const marks: Marks = { frame: { width, height }, points: [], regions: [], spans: [] };
+	const marks: Marks = { points: [], regions: [], spans: [] };
 	const targets: TargetRect[] = [];
 	for (const id of ids) {
 		for (const a of loaded[id].timeline?.actions ?? []) {
@@ -370,19 +379,7 @@ export function planStage(spec: StageSpec, loaded: Record<string, LoadedScreen>,
 	}
 
 	const overlays: unknown[] = [];
-	const addCaptions = (captions: Caption[], look: Partial<typeof DEFAULT_LOOK>) => {
-		const full = { ...DEFAULT_LOOK, ...look };
-		const placed = placeCaptions(
-			captions.map(({ position: _p, ...c }) => c),
-			targets,
-			full.captionPosition,
-		);
-		overlays.push(...captionAnnotations(placed, full, overlays.length + 1));
-		for (const c of placed) {
-			const r = captionRect(c.position);
-			marks.spans.push({ start: sec(c.startMs), end: sec(c.endMs), label: c.text, kind: "caption", x: r.x / 100, y: r.y / 100, w: r.width / 100, h: r.height / 100 });
-		}
-	};
+	const captions: (Caption & { look: LookOptions })[] = [];
 	const voiceCues: VoiceCue[] = [];
 	let watermarked = false;
 	for (const id of ids) {
@@ -390,10 +387,7 @@ export function planStage(spec: StageSpec, loaded: Record<string, LoadedScreen>,
 		if (!tl || !dir) continue;
 		const look = { ...DEFAULT_LOOK, ...tl.options?.look };
 		if (look.crop) warnings.push(`"${id}": look.crop is ignored on a stage`);
-		addCaptions(
-			tl.captions.map((c) => ({ ...c, startMs: toStage(id, c.startMs), endMs: toStage(id, c.endMs) })),
-			look,
-		);
+		captions.push(...tl.captions.map((c) => ({ ...c, startMs: toStage(id, c.startMs), endMs: toStage(id, c.endMs), look })));
 		overlays.push(...keycapAnnotations(tl.actions.map((a) => ({ ...a, startMs: toStage(id, a.startMs) })), look, overlays.length + 1));
 		if (look.watermark && !watermarked) {
 			watermarked = true;
@@ -407,13 +401,17 @@ export function planStage(spec: StageSpec, loaded: Record<string, LoadedScreen>,
 		}
 	}
 	voiceCues.sort((a, b) => a.startMs - b.startMs);
-	addCaptions(
-		(spec.captions ?? []).map((c, i) => {
-			const startMs = Math.max(0, momentMs(c.at, "arrive", `captions[${i}].at`) + (c.offset ?? 0));
-			return { text: c.text, startMs, endMs: Math.min(durationMs, startMs + (c.duration ?? 3000)) };
-		}),
-		{},
-	);
+	(spec.captions ?? []).forEach((c, i) => {
+		const startMs = Math.max(0, momentMs(c.at, "arrive", `captions[${i}].at`) + (c.offset ?? 0));
+		captions.push({ text: c.text, startMs, endMs: Math.min(durationMs, startMs + (c.duration ?? 3000)), look: DEFAULT_LOOK });
+	});
+	// All captions share two slots (bottom, top), so they are placed together.
+	for (const c of placeCaptions(captions, targets, (c) => (c as (typeof captions)[number]).look.captionPosition)) {
+		overlays.push(...captionAnnotations([c], (c as (typeof captions)[number]).look, overlays.length + 1));
+		const box = captionRect(c.position);
+		const at = { x: box.x / 100, y: box.y / 100, w: box.width / 100, h: box.height / 100 };
+		marks.spans.push({ start: sec(c.startMs), end: sec(c.endMs), label: c.text, kind: "caption", ...at });
+	}
 	spans.forEach((s, i) => {
 		const region: MarkRegion = { start: sec(s.startMs), end: sec(spans[i + 1]?.startMs ?? durationMs), label: s.label, kind: "camera" };
 		if ((region.end as number) > (region.start as number)) marks.regions.push(region);
@@ -533,6 +531,8 @@ export function changeIntervals(
 interface CloseView {
 	startMs: number;
 	endMs: number;
+	/** When the last action in this view is finished. */
+	doneMs: number;
 	u: number;
 	v: number;
 	zoom: number;
@@ -558,6 +558,7 @@ function closeViews(l: LoadedScreen): CloseView[] {
 			{
 				startMs: z.startMs,
 				endMs: z.endMs,
+				doneMs: Math.min(z.endMs, Math.max(...inside.map((a) => a.endMs))),
 				u: (x0 + x1) / 2 / tl.viewport.width,
 				v: (y0 + y1) / 2 / tl.viewport.height,
 				zoom: DEPTH_SCALES[z.depth],
@@ -605,6 +606,8 @@ export interface LoadedStage {
 	baseDir: string;
 	/** Where it renders to unless told otherwise. */
 	outDir: string;
+	/** The file it was read from, if any. */
+	file?: string;
 }
 
 /**
@@ -626,7 +629,7 @@ export async function loadStage(target: string): Promise<LoadedStage> {
 	const stem = path.basename(abs).replace(/(\.stage)?\.\w+$/i, "");
 	const named = (spec: StageSpec, fallback: string): LoadedStage => {
 		const name = spec.name ?? fallback;
-		return { spec: { ...spec, name }, baseDir, outDir: path.resolve("out", name) };
+		return { spec: { ...spec, name }, baseDir, outDir: path.resolve("out", name), file: abs };
 	};
 	if (VIDEO.test(abs) || IMAGE.test(abs)) return named({ screens: { screen: { source: path.basename(abs) } } }, `${stem}-stage`);
 	if (SCRIPT.test(abs)) return named(parseStage(await loadModule(abs, (m) => m.default ?? m.stage), target), stem);
@@ -643,6 +646,8 @@ export interface RenderStageOptions {
 	baseDir?: string;
 	/** Default: out/<name>. */
 	outDir?: string;
+	/** The file the stage was read from: never overwritten by the resolved stage.json. */
+	file?: string;
 	frameRate?: number;
 	gpu?: GpuMode;
 	/** Record scenario sources (default). `false` reuses recordings from an earlier run where they exist. */
@@ -716,7 +721,7 @@ export async function renderStage(input: StageSpec, opts: RenderStageOptions = {
 		screens: Object.fromEntries(Object.entries(spec.screens).map(([id, s]) => [id, { ...s, source: portable(sources[id]) }])),
 		...(spec.music ? { music: portableMusic(spec.music as MusicInput, baseDir, portable) } : {}),
 	};
-	fs.writeFileSync(stagePath, `${JSON.stringify(resolved, null, 2)}\n`);
+	if (!opts.file || path.resolve(opts.file) !== stagePath) fs.writeFileSync(stagePath, `${JSON.stringify(resolved, null, 2)}\n`);
 	const marksPath = path.join(outDir, "marks.json");
 	fs.writeFileSync(marksPath, JSON.stringify(marks, null, 1));
 
@@ -754,6 +759,7 @@ export async function renderStage(input: StageSpec, opts: RenderStageOptions = {
 			warnings.push(`audio mux skipped: ${(e as Error).message}`);
 		}
 	}
+	for (const f of lintVoiceCues(planned.voiceCues, planned.durationMs)) warnings.push(`[voice:${f.severity}] ${f.message}`);
 	return {
 		name,
 		outDir,

@@ -76,6 +76,7 @@ describe("stage format", () => {
 		expect(() => parseStage({ screens: {} })).toThrow(/at least one screen/);
 		expect(() => parseStage({ screens: { all: { source: "x" } } })).toThrow(/reserved/);
 		expect(() => parseStage({ screens: { a: { source: "x" } }, name: "../evil" })).toThrow(/plain file name/);
+		expect(parseStage({ screens: { a: { source: "x" } }, name: "clip@2x (1)" }).name).toBe("clip@2x (1)");
 	});
 	it("expands a scenario's stage option", () => {
 		expect(scenarioStage("demo", true)).toEqual({ name: "demo", screens: { screen: { source: "." } } });
@@ -160,7 +161,7 @@ describe("planStage", () => {
 		const { marks } = planStage(duo(), loaded());
 		expect(marks.regions.filter((r) => r.kind === "camera").map((r) => r.label)).toEqual([
 			"camera all",
-			// "camera laptop" at 1.2 s is skipped: the close-up starts 0.6 s later
+			"camera laptop",
 			"camera laptop add task",
 			"camera phone",
 			"camera all",
@@ -189,6 +190,50 @@ describe("planStage", () => {
 			[3.5, "camera phone"],
 		]);
 		expect(durationMs).toBe(9200);
+	});
+	it("reaches a cue at the end and finishes the move", () => {
+		const { durationMs, marks } = planStage(duo([{ at: 0 }, { at: "end", focus: "all", yaw: 14 }]), loaded());
+		expect(durationMs).toBe(9200 + 2100);
+		expect(marks.regions.filter((r) => r.kind === "camera").at(-1)).toMatchObject({ start: 9.2, end: 11.3 });
+	});
+	it("keeps cues in order in very short clips", () => {
+		const short = recording([]);
+		short.durationMs = 1200;
+		const { marks } = planStage({ screens: { a: { source: "a" } } }, { a: short });
+		expect(marks.regions.filter((r) => r.kind === "camera").map((r) => r.label)).toEqual(["camera all", "camera a", "camera all"]);
+	});
+	it("never drops explicit cues and gives chained close-ups their turn", () => {
+		const cams = (camera: StageSpec["camera"], l = loaded()) =>
+			planStage(duo(camera), l).marks.regions.filter((r) => r.kind === "camera").map((r) => [r.start, r.label]);
+		expect(cams([{ at: 0 }, { at: 1000, focus: "laptop", yaw: -35 }, { at: 1700, focus: "laptop", target: "add task" }])).toEqual([
+			[0, "camera all"],
+			[1, "camera laptop"],
+			[1.7, "camera laptop add task"],
+		]);
+		const l = loaded();
+		l.laptop.timeline!.actions = [action("type", 2850, "one"), action("click", 3600, "two")];
+		l.laptop.timeline!.zoomRegions = [
+			{ id: "z1", startMs: 2000, endMs: 3199, depth: 3, focus: { cx: 0.2, cy: 0.2 }, source: "auto" },
+			{ id: "z2", startMs: 3200, endMs: 5000, depth: 3, focus: { cx: 0.2, cy: 0.2 }, source: "auto" },
+		];
+		expect(planStage({ screens: duo(undefined, 0).screens, camera: [{ at: 2300, focus: "laptop", follow: true }] }, { ...l, phone: loaded().phone }, 30)
+			.marks.regions.filter((r) => r.kind === "camera").map((r) => [r.start, r.label])).toEqual([
+			[2.3, "camera laptop one"],
+			[3.05, "camera laptop two"], // not before "one" is done
+			[5, "camera laptop"],
+		]);
+	});
+	it("looks at the screen whose action a cue names", () => {
+		const { marks } = planStage(duo([{ at: 0 }, { at: "complete", follow: true }]), loaded());
+		expect(marks.regions.filter((r) => r.kind === "camera").map((r) => r.label)).toEqual(["camera all", "camera phone"]);
+	});
+	it("doesn't draw captions of different screens over each other", () => {
+		const l = loaded();
+		l.laptop.timeline!.captions = [{ text: "A", startMs: 4000, endMs: 5500 }];
+		l.phone.timeline!.captions = [{ text: "B", startMs: 1000, endMs: 3000 }];
+		const [a, b] = planStage(duo(undefined, 3500), l).marks.spans;
+		expect([a.label, b.label]).toEqual(["A", "B"]);
+		expect(a.y === b.y ? a.end : 0).toBeLessThanOrEqual(b.start);
 	});
 	it("explains wrong references", () => {
 		const bad = (spec: StageSpec) => () => planStage(spec, loaded());

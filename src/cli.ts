@@ -224,7 +224,7 @@ async function stageAndReview(spec: StageSpec, opts: RenderStageOptions, flags: 
 }
 
 async function cmdStage({ positionals, flags }: ParsedArgs) {
-	const { spec, baseDir, outDir } = await loadStage(positionals[0]);
+	const { spec, baseDir, outDir, file } = await loadStage(positionals[0]);
 	const ids = Object.keys(spec.screens);
 	if (flags.frame !== undefined) {
 		if (ids.length > 1) throw new UsageError("--frame is for a single screen; set `frame` per screen in the stage file");
@@ -236,6 +236,7 @@ async function cmdStage({ positionals, flags }: ParsedArgs) {
 		parseStage(spec, "stage options"),
 		{
 			baseDir,
+			file,
 			outDir: flags.out ? path.resolve(String(flags.out)) : outDir,
 			record: flags.record !== false,
 			storageState: flags.state ? String(flags.state) : undefined,
@@ -279,8 +280,8 @@ async function cmdRezoom({ positionals, flags }: ParsedArgs) {
 	);
 	console.log(JSON.stringify({ zoomRegions: t.zoomRegions, trimRegions: t.trimRegions, speedRegions: t.speedRegions }, null, 1));
 	if (flags.render && fs.existsSync(path.join(dir, "stage.json"))) {
-		const { spec, baseDir } = await loadStage(dir);
-		await stageAndReview(spec, { baseDir, outDir: dir }, { ...flags, sheet: false });
+		const { spec, baseDir, file } = await loadStage(dir);
+		await stageAndReview(spec, { baseDir, file, outDir: dir }, { ...flags, sheet: false });
 	} else if (flags.render) {
 		const r = await renderProject({
 			projectPath: res.projectPath,

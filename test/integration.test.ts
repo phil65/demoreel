@@ -8,7 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { rezoom } from "../src/compose.ts";
+import { outputFiles, rezoom } from "../src/compose.ts";
 import { loadScenario } from "../src/load.ts";
 import { DEFAULT_LOOK } from "../src/project.ts";
 import { defineScenario, dryRunScenario, recordScenario } from "../src/record.ts";
@@ -156,6 +156,7 @@ describe.skipIf(!enabled || !render)("integration: 3D stage", () => {
 		// The written stage.json renders again without recording.
 		const again = await loadStage(path.join(out, "duo"));
 		expect(again.spec.screens.wide.source).toBe("screens/wide");
+		expect(outputFiles(path.join(out, "duo")).video).toBe(r.outputPath);
 	}, 600_000);
 });
 

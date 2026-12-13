@@ -74,7 +74,7 @@ export const stageSchema = z.strictObject({
 	$schema: z.string().optional(),
 	name: z
 		.string()
-		.regex(/^[\w][\w .-]*$/, "expected a plain file name")
+		.regex(/^[^./\\][^/\\]*$/, "expected a plain file name")
 		.optional()
 		.describe("Output file stem (default: the stage file's name)."),
 	size: z

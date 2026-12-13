@@ -10,7 +10,7 @@
     "name": {
       "description": "Output file stem (default: the stage file's name).",
       "type": "string",
-      "pattern": "^[\\w][\\w .-]*$"
+      "pattern": "^[^./\\\\][^/\\\\]*$"
     },
     "size": {
       "description": "Output size in px (default 1920x1080).",
