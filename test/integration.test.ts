@@ -10,6 +10,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { rezoom } from "../src/compose.ts";
 import { loadScenario } from "../src/load.ts";
+import { DEFAULT_LOOK } from "../src/project.ts";
 import { defineScenario, dryRunScenario, recordScenario } from "../src/record.ts";
 import { renderProject, validateProject } from "../src/render.ts";
 import { probeDuration } from "../src/sheet.ts";
@@ -17,9 +18,10 @@ import { probeDuration } from "../src/sheet.ts";
 const enabled = process.env.DEMOREEL_INTEGRATION === "1";
 const render = process.env.DEMOREEL_RENDER !== "0";
 
+const file = path.join(import.meta.dirname, "fixtures/tiny.scenario.ts");
+
 describe.skipIf(!enabled)("integration: record + render", () => {
 	const out = fs.mkdtempSync(path.join(os.tmpdir(), "demoreel-it-"));
-	const file = path.join(import.meta.dirname, "fixtures/tiny.scenario.ts");
 
 	it("records a scenario and writes project, timeline and marks", async () => {
 		const scenario = await loadScenario(file);
@@ -82,6 +84,33 @@ describe.skipIf(!enabled)("integration: record + render", () => {
 		},
 		600_000,
 	);
+});
+
+describe.skipIf(!enabled || !render)("integration: colours", () => {
+	it("keeps page colours through recording, OpenScreen and the MP4", async () => {
+		const out = fs.mkdtempSync(path.join(os.tmpdir(), "demoreel-col-"));
+		const viewport = { width: 640, height: 360 };
+		const look = { ...DEFAULT_LOOK, padding: 0, borderRadius: 0, shadowIntensity: 0 };
+		const scenario = defineScenario({
+			name: "colours",
+			viewport,
+			look,
+			cursor: { show: false },
+			async run(scene) {
+				// Left half: a light grey that clips to white when full-range video is read as limited range.
+				await scene.goto("data:text/html,<body style='margin:0;background:linear-gradient(90deg,%23f6f7fb 50%25,%235b5bd6 50%25)'>");
+				await scene.pause(600);
+			},
+		});
+		const rec = await recordScenario(scenario, { outDir: out, scenarioFile: file });
+		const r = await renderProject({ projectPath: rec.projectPath, quality: "source", frameRate: 30, log: () => {} });
+		const frame = spawnSync("ffmpeg", ["-v", "error", "-ss", "0.3", "-i", r.outputPath, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]);
+		const px = (x: number, y: number) => [...frame.stdout.subarray((y * 640 + x) * 3, (y * 640 + x) * 3 + 3)];
+		const near = (got: number[], want: number[]) =>
+			got.forEach((v, i) => expect(Math.abs(v - want[i]), `${got} vs ${want}`).toBeLessThanOrEqual(5));
+		near(px(160, 180), [0xf6, 0xf7, 0xfb]);
+		near(px(480, 180), [0x5b, 0x5b, 0xd6]);
+	}, 600_000);
 });
 
 describe.skipIf(!enabled)("integration: annotations + voice mux render", () => {
