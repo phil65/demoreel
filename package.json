@@ -66,25 +66,25 @@
     "playwright": ">=1.49.0"
   },
   "devDependencies": {
-    "@modelcontextprotocol/client": "^2.4.0",
-    "@types/node": "^26.6.6",
+    "@modelcontextprotocol/client": "^2.5.0",
+    "@types/node": "^26.6.12",
     "@types/three": "^0.187.0",
     "ajv": "^8.20.0",
     "gif.js": "^0.2.0",
-    "mediabunny": "^1.40.1",
-    "motion": "^12.38.0",
+    "mediabunny": "^1.66.8",
+    "motion": "^15.0.3",
     "pixi-filters": "^6.1.5",
-    "pixi.js": "^8.18.1",
-    "playwright": "^1.65.1",
+    "pixi.js": "^8.23.0",
+    "playwright": "^1.66.0",
     "three": "^0.187.0",
     "typescript": "^7.0.2",
-    "vite": "^8.3.8",
-    "vitest": "^5.1.1",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2",
     "web-demuxer": "^4.0.0"
   },
   "dependencies": {
-    "@modelcontextprotocol/server": "^2.4.0",
-    "@phil65/anyvoice": "^0.3.0",
+    "@modelcontextprotocol/server": "^2.5.0",
+    "@phil65/anyvoice": "^0.5.0",
     "zod": "^4.6.7"
   }
 }

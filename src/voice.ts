@@ -9,11 +9,12 @@ import { DemoreelError, ffmpegBin, run } from "./env.ts";
 import { sourceToOutputMs } from "./idle.ts";
 import type { Caption, CaptionAnimation, SpeedRegion, TrimRegion, VoiceCue, WordTiming } from "./types.ts";
 
-export type VoiceProviderName = "edge" | "openai" | "elevenlabs" | "gemini" | "cartesia" | "deepgram";
+export type VoiceProviderName = "edge" | "openai" | "openrouter" | "elevenlabs" | "gemini" | "cartesia" | "deepgram";
 
 export const VOICE_PROVIDERS: readonly VoiceProviderName[] = [
 	"edge",
 	"openai",
+	"openrouter",
 	"elevenlabs",
 	"gemini",
 	"cartesia",
@@ -27,7 +28,7 @@ export interface VoiceConfig {
 	voice?: string;
 	/** Provider model (e.g. `"gpt-4o-mini-tts"`, `"gemini-2.5-flash-preview-tts"`, `"sonic-3"`, `"eleven_flash_v2_5"`). */
 	model?: string;
-	/** API key override (defaults to provider env var: `OPENAI_API_KEY`, `ELEVENLABS_API_KEY`, `GEMINI_API_KEY`, `CARTESIA_API_KEY`, `DEEPGRAM_API_KEY`). */
+	/** API key override (defaults to provider env var: `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `ELEVENLABS_API_KEY`, `GEMINI_API_KEY`, `CARTESIA_API_KEY`, `DEEPGRAM_API_KEY`; required explicitly when using a custom `baseUrl` on non-OpenAI providers). */
 	apiKey?: string;
 	/** Custom base URL (e.g. local Kokoro/Speaches server for `openai`). */
 	baseUrl?: string;
@@ -98,6 +99,13 @@ export function createVoiceSynthesizer(config: VoiceConfig = {}, defaultCacheDir
 				model: config.model,
 				voice: config.voice,
 			});
+		} else if (provider === "openrouter") {
+			client = VoiceClient.openrouter({
+				apiKey: config.apiKey,
+				baseUrl: config.baseUrl,
+				model: config.model,
+				voice: config.voice,
+			});
 		} else if (provider === "elevenlabs") {
 			client = VoiceClient.elevenlabs({
 				apiKey: config.apiKey,
@@ -134,16 +142,20 @@ export function createVoiceSynthesizer(config: VoiceConfig = {}, defaultCacheDir
 		if (e instanceof DemoreelError) throw e;
 		const envHint: Partial<Record<VoiceProviderName, string>> = {
 			openai: "OPENAI_API_KEY",
+			openrouter: "OPENROUTER_API_KEY",
 			elevenlabs: "ELEVENLABS_API_KEY",
 			gemini: "GEMINI_API_KEY",
 			cartesia: "CARTESIA_API_KEY",
 			deepgram: "DEEPGRAM_API_KEY",
 		};
 		const envVar = envHint[provider];
-		throw new DemoreelError(
-			`failed to initialise voice provider "${provider}": ${(e as Error).message}`,
-			envVar ? `set ${envVar} or switch to provider: 'edge' (free)` : undefined,
-		);
+		const hint =
+			config.baseUrl && !config.apiKey && provider !== "openai"
+				? "pass apiKey explicitly when using a custom baseUrl (environment API keys are not sent to custom URLs)"
+				: envVar
+					? `set ${envVar} or switch to provider: 'edge' (free)`
+					: undefined;
+		throw new DemoreelError(`failed to initialise voice provider "${provider}": ${(e as Error).message}`, hint);
 	}
 
 	const cacheDir = path.resolve(config.cacheDir ?? defaultCacheDir);

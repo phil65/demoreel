@@ -11,9 +11,11 @@ import type { VoiceCue } from "../src/types.ts";
 import {
 	buildVoiceVtt,
 	chunkVoiceCaptions,
+	createVoiceSynthesizer,
 	findWordTiming,
 	formatVoiceSummary,
 	lintVoiceCues,
+	VOICE_PROVIDERS,
 	type SynthesizedCue,
 	type VoiceSynthesizer,
 } from "../src/voice.ts";
@@ -250,5 +252,20 @@ describe("Scene.say()", () => {
 		});
 		expect(ran).toBe(true);
 		expect(scene.voiceCues).toHaveLength(0);
+	});
+
+	it("supports openrouter provider and enforces explicit apiKey for custom baseUrl", () => {
+		expect(VOICE_PROVIDERS).toContain("openrouter");
+		const synth = createVoiceSynthesizer({ provider: "openrouter", apiKey: "or-test" });
+		expect(typeof synth.synthesize).toBe("function");
+
+		// OpenAI-compatible custom baseUrl works without an API key (uses placeholder "local" in anyvoice >=0.5).
+		const localOpenAi = createVoiceSynthesizer({ provider: "openai", baseUrl: "http://127.0.0.1:8880/v1" });
+		expect(typeof localOpenAi.synthesize).toBe("function");
+
+		// Non-OpenAI providers with a custom baseUrl require an explicit apiKey (never send env key).
+		expect(() =>
+			createVoiceSynthesizer({ provider: "openrouter", baseUrl: "http://127.0.0.1:9999/v1" }),
+		).toThrow(/failed to initialise voice provider "openrouter"/);
 	});
 });
