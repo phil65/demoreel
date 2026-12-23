@@ -58,7 +58,10 @@ describe("stage camera", () => {
 	});
 	it("moves the same way at any frame rate and settles", () => {
 		const view = (x: number) => ({ target: [x, 1, 0] as Vec3, yaw: 0, pitch: 5, distance: 5 });
-		const keys = [{ atMs: 0, view: view(0) }, { atMs: 1000, view: view(2) }];
+		const keys = [
+			{ atMs: 0, view: view(0) },
+			{ atMs: 1000, view: view(2) },
+		];
 		const a = cameraPath(keys, 120, 30, 0);
 		const b = cameraPath(keys, 240, 60, 0);
 		expect(a[29].target[0]).toBe(0);
@@ -87,7 +90,7 @@ describe("stage format", () => {
 		});
 		expect(() => scenarioStage("demo", { screens: {} } as never)).toThrow(/scenario\.stage/);
 	});
-	it("schema/stage.schema.json is up to date (npm run schema)", () => {
+	it("schema/stage.schema.json is up to date (bun run schema)", () => {
 		const file = path.join(import.meta.dirname, "../schema/stage.schema.json");
 		expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual(JSON.parse(JSON.stringify(stageJsonSchema())));
 	});
@@ -117,7 +120,11 @@ const action = (kind: ActionRecord["kind"], at: number, label?: string): ActionR
 	...(label ? { label } : {}),
 });
 
-function recording(actions: ActionRecord[], extra: Partial<Timeline> = {}, size = { width: 1920, height: 1080 }): LoadedScreen {
+function recording(
+	actions: ActionRecord[],
+	extra: Partial<Timeline> = {},
+	size = { width: 1920, height: 1080 },
+): LoadedScreen {
 	const timeline = {
 		scenario: "t",
 		durationMs: 6000,
@@ -135,7 +142,10 @@ function recording(actions: ActionRecord[], extra: Partial<Timeline> = {}, size 
 }
 
 const upright = { width: 780, height: 1688 };
-const duo = (camera?: StageSpec["camera"], startAt: StageSpec["screens"][string]["startAt"] = "laptop:add task"): StageSpec => ({
+const duo = (
+	camera?: StageSpec["camera"],
+	startAt: StageSpec["screens"][string]["startAt"] = "laptop:add task",
+): StageSpec => ({
 	screens: { laptop: { source: "a" }, phone: { source: "b", startAt } },
 	camera,
 });
@@ -180,7 +190,11 @@ describe("planStage", () => {
 	});
 	it("arrives before a labelled action and respects explicit cues", () => {
 		const { marks, durationMs } = planStage(
-			duo([{ at: 0, focus: "all" }, { at: "laptop:add task", target: "add task", yaw: 5 }, { at: "phone:start", offset: 300, focus: "phone" }]),
+			duo([
+				{ at: 0, focus: "all" },
+				{ at: "laptop:add task", target: "add task", yaw: 5 },
+				{ at: "phone:start", offset: 300, focus: "phone" },
+			]),
 			loaded(),
 		);
 		const cams = marks.regions.filter((r) => r.kind === "camera");
@@ -200,12 +214,20 @@ describe("planStage", () => {
 		const short = recording([]);
 		short.durationMs = 1200;
 		const { marks } = planStage({ screens: { a: { source: "a" } } }, { a: short });
-		expect(marks.regions.filter((r) => r.kind === "camera").map((r) => r.label)).toEqual(["camera all", "camera a", "camera all"]);
+		expect(marks.regions.filter((r) => r.kind === "camera").map((r) => r.label)).toEqual([
+			"camera all",
+			"camera a",
+			"camera all",
+		]);
 	});
 	it("never drops explicit cues and gives chained close-ups their turn", () => {
 		const cams = (camera: StageSpec["camera"], l = loaded()) =>
-			planStage(duo(camera), l).marks.regions.filter((r) => r.kind === "camera").map((r) => [r.start, r.label]);
-		expect(cams([{ at: 0 }, { at: 1000, focus: "laptop", yaw: -35 }, { at: 1700, focus: "laptop", target: "add task" }])).toEqual([
+			planStage(duo(camera), l)
+				.marks.regions.filter((r) => r.kind === "camera")
+				.map((r) => [r.start, r.label]);
+		expect(
+			cams([{ at: 0 }, { at: 1000, focus: "laptop", yaw: -35 }, { at: 1700, focus: "laptop", target: "add task" }]),
+		).toEqual([
 			[0, "camera all"],
 			[1, "camera laptop"],
 			[1.7, "camera laptop add task"],
@@ -216,8 +238,15 @@ describe("planStage", () => {
 			{ id: "z1", startMs: 2000, endMs: 3199, depth: 3, focus: { cx: 0.2, cy: 0.2 }, source: "auto" },
 			{ id: "z2", startMs: 3200, endMs: 5000, depth: 3, focus: { cx: 0.2, cy: 0.2 }, source: "auto" },
 		];
-		expect(planStage({ screens: duo(undefined, 0).screens, camera: [{ at: 2300, focus: "laptop", follow: true }] }, { ...l, phone: loaded().phone }, 30)
-			.marks.regions.filter((r) => r.kind === "camera").map((r) => [r.start, r.label])).toEqual([
+		expect(
+			planStage(
+				{ screens: duo(undefined, 0).screens, camera: [{ at: 2300, focus: "laptop", follow: true }] },
+				{ ...l, phone: loaded().phone },
+				30,
+			)
+				.marks.regions.filter((r) => r.kind === "camera")
+				.map((r) => [r.start, r.label]),
+		).toEqual([
 			[2.3, "camera laptop one"],
 			[3.05, "camera laptop two"], // not before "one" is done
 			[5, "camera laptop"],
@@ -225,7 +254,10 @@ describe("planStage", () => {
 	});
 	it("looks at the screen whose action a cue names", () => {
 		const { marks } = planStage(duo([{ at: 0 }, { at: "complete", follow: true }]), loaded());
-		expect(marks.regions.filter((r) => r.kind === "camera").map((r) => r.label)).toEqual(["camera all", "camera phone"]);
+		expect(marks.regions.filter((r) => r.kind === "camera").map((r) => r.label)).toEqual([
+			"camera all",
+			"camera phone",
+		]);
 	});
 	it("doesn't draw captions of different screens over each other", () => {
 		const l = loaded();
@@ -257,10 +289,27 @@ describe("planStage", () => {
 	it("puts voice cues and captions on the stage clock", () => {
 		const l = loaded();
 		l.phone.timeline!.captions = [{ text: "Hi", startMs: 1000, endMs: 2500 }];
-		l.phone.timeline!.voiceCues = [{ id: "cue-01", text: "Hi", startMs: 1000, endMs: 1600, durationMs: 600, audioFile: "voice/cue-01.wav", timings: [] }];
+		l.phone.timeline!.voiceCues = [
+			{
+				id: "cue-01",
+				text: "Hi",
+				startMs: 1000,
+				endMs: 1600,
+				durationMs: 600,
+				audioFile: "voice/cue-01.wav",
+				timings: [],
+			},
+		];
 		const p = planStage({ ...duo(), captions: [{ text: "Extra", at: "laptop:add task", offset: 100 }] }, l);
-		expect(p.voiceCues[0]).toMatchObject({ startMs: 4200, endMs: 4800, audioFile: path.resolve("/r/voice/cue-01.wav") });
-		expect(p.marks.spans.map((s) => [s.label, s.start])).toEqual([["Extra", 3.1], ["Hi", 4.2]]);
+		expect(p.voiceCues[0]).toMatchObject({
+			startMs: 4200,
+			endMs: 4800,
+			audioFile: path.resolve("/r/voice/cue-01.wav"),
+		});
+		expect(p.marks.spans.map((s) => [s.label, s.start])).toEqual([
+			["Extra", 3.1],
+			["Hi", 4.2],
+		]);
 	});
 	it("gives images a default length", () => {
 		const image: LoadedScreen = { kind: "image", file: "/a.png", width: 1600, height: 1000, durationMs: 0 };

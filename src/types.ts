@@ -103,15 +103,7 @@ export interface Caption {
 
 export type CaptionAnimation = "none" | "fade" | "rise" | "pop" | "slide-left" | "typewriter" | "pulse";
 
-export type ArrowDirection =
-	| "up"
-	| "down"
-	| "left"
-	| "right"
-	| "up-right"
-	| "up-left"
-	| "down-right"
-	| "down-left";
+export type ArrowDirection = "up" | "down" | "left" | "right" | "up-right" | "up-left" | "down-right" | "down-left";
 
 export interface CropRegion {
 	/** Normalized left offset (0..1). */

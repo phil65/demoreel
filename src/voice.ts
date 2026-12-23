@@ -86,7 +86,10 @@ export const DEFAULT_VOICE_GAP_MS = 250;
 export const DEFAULT_VOICE_PAD_MS = 220;
 
 /** Creates a cached `@phil65/anyvoice` synthesizer from a `VoiceConfig`. */
-export function createVoiceSynthesizer(config: VoiceConfig = {}, defaultCacheDir = path.resolve(".demoreel/voice-cache")): VoiceSynthesizer {
+export function createVoiceSynthesizer(
+	config: VoiceConfig = {},
+	defaultCacheDir = path.resolve(".demoreel/voice-cache"),
+): VoiceSynthesizer {
 	const provider: VoiceProviderName = config.provider ?? "edge";
 	let client: VoiceClient;
 	try {
@@ -160,7 +163,8 @@ export function createVoiceSynthesizer(config: VoiceConfig = {}, defaultCacheDir
 
 	const cacheDir = path.resolve(config.cacheDir ?? defaultCacheDir);
 	const cached = client.withCache(cacheDir);
-	const TRANSIENT_RE = /websocket|connection reset|econnreset|etimedout|timed out|os error 104|broken pipe|429|502|503|504/i;
+	const TRANSIENT_RE =
+		/websocket|connection reset|econnreset|etimedout|timed out|os error 104|broken pipe|429|502|503|504/i;
 
 	return {
 		async synthesize(text: string, opts: SayDeliveryOptions = {}): Promise<SynthesizedCue> {
@@ -341,7 +345,9 @@ export async function muxVoiceTrack(
 		filterParts.push(`${labels[0]}anull[aout]`);
 	} else {
 		// normalize=0 preserves each voice clip's full loudness instead of dividing by N.
-		filterParts.push(`${labels.join("")}amix=inputs=${resolved.length}:duration=longest:dropout_transition=0:normalize=0[aout]`);
+		filterParts.push(
+			`${labels.join("")}amix=inputs=${resolved.length}:duration=longest:dropout_transition=0:normalize=0[aout]`,
+		);
 	}
 
 	const tmpOut = videoPath.replace(/\.mp4$/i, ".voiced.tmp.mp4");

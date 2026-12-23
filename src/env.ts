@@ -15,7 +15,9 @@ export class DemoreelError extends Error {
 }
 
 const isLinux = process.platform === "linux";
-export const INSTALL_CHROMIUM = isLinux ? "npx playwright install --with-deps chromium" : "npx playwright install chromium";
+export const INSTALL_CHROMIUM = isLinux
+	? "npx playwright install --with-deps chromium"
+	: "npx playwright install chromium";
 
 let chromiumPromise: Promise<BrowserType> | null = null;
 
@@ -104,7 +106,9 @@ export function run(cmd: string, args: string[], opts: { cwd?: string } = {}): P
 			if (e.code === "ENOENT" && /ff(mpeg|probe)/.test(cmd)) reject(new DemoreelError(`${cmd} not found.`, FFMPEG_FIX));
 			else reject(e);
 		});
-		p.on("close", (code) => (code === 0 ? resolve(out) : reject(new Error(`${cmd} exited ${code}: ${err.slice(-2000)}`))));
+		p.on("close", (code) =>
+			code === 0 ? resolve(out) : reject(new Error(`${cmd} exited ${code}: ${err.slice(-2000)}`)),
+		);
 	});
 }
 
@@ -139,7 +143,9 @@ async function probeArgs(args: string[]): Promise<Omit<GpuProbe, "gpu" | "args">
 		browser = await launchChromium({ args });
 		const page = await browser.newPage();
 		// WebCodecs needs a secure context; serve a blank page on a fake https origin.
-		await page.route("https://demoreel.invalid/**", (r) => r.fulfill({ body: "<html></html>", contentType: "text/html" }));
+		await page.route("https://demoreel.invalid/**", (r) =>
+			r.fulfill({ body: "<html></html>", contentType: "text/html" }),
+		);
 		await page.goto("https://demoreel.invalid/");
 		return await page.evaluate(async () => {
 			const gl = document.createElement("canvas").getContext("webgl2");
@@ -148,7 +154,7 @@ async function probeArgs(args: string[]): Promise<Omit<GpuProbe, "gpu" | "args">
 				const ext = gl.getExtension("WEBGL_debug_renderer_info");
 				renderer = String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
 			}
-			let h264 = false;
+			let h264: boolean;
 			try {
 				h264 = Boolean(
 					(await VideoEncoder.isConfigSupported({ codec: "avc1.640033", width: 1920, height: 1080 })).supported,
@@ -184,7 +190,10 @@ export function detectGpu(): Promise<GpuProbe> {
 export type GpuMode = boolean | "auto";
 
 /** Chromium args for rendering: GPU when asked/available, SwiftShader otherwise. */
-export async function renderArgs(mode: GpuMode, log: (msg: string) => void = () => {}): Promise<{ args: string[]; gpu: boolean; renderer?: string }> {
+export async function renderArgs(
+	mode: GpuMode,
+	log: (msg: string) => void = () => {},
+): Promise<{ args: string[]; gpu: boolean; renderer?: string }> {
 	if (mode === false) return { args: SOFTWARE_GL_ARGS, gpu: false };
 	const probe = await detectGpu();
 	if (!probe.h264) {

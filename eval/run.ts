@@ -7,9 +7,9 @@
  * token/cost metric, and rendered contact sheet into `eval/out/<timestamp>/`.
  *
  * Usage:
- *   npm run eval
- *   npm run eval -- --models google/gemini-2.5-flash-lite,openai/gpt-4.1-mini --mode mcp
- *   npm run eval -- --mode cli --max-turns 14
+ *   bun run eval
+ *   bun run eval --models google/gemini-2.5-flash-lite,openai/gpt-4.1-mini --mode mcp
+ *   bun run eval --mode cli --max-turns 14
  */
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -25,11 +25,7 @@ const REPO_ROOT = path.resolve(EVAL_DIR, "..");
 const SKILL_PATH = path.join(REPO_ROOT, "skills", "demoreel", "SKILL.md");
 const CLI_JS = path.join(REPO_ROOT, "dist", "cli.js");
 
-const DEFAULT_MODELS = [
-	"google/gemini-3.1-flash-lite",
-	"anthropic/claude-haiku-5.5",
-	"openai/gpt-5-mini",
-];
+const DEFAULT_MODELS = ["google/gemini-3.1-flash-lite", "anthropic/claude-haiku-5.5", "openai/gpt-5-mini"];
 
 const TASK_PROMPTS: Record<"tasklet" | "canvas", string> = {
 	tasklet: `Create a polished 15-25 second product demo video for the local web app in \`./app\` (use \`serve: "./app"\` in your scenario).
@@ -141,7 +137,10 @@ function parseCliArgs(argv: string[]): EvalConfig {
 	for (let i = 0; i < argv.length; i++) {
 		const a = argv[i];
 		if (a === "--models" && argv[i + 1]) {
-			models = argv[++i].split(",").map((s) => s.trim()).filter(Boolean);
+			models = argv[++i]
+				.split(",")
+				.map((s) => s.trim())
+				.filter(Boolean);
 		} else if (a === "--mode" && argv[i + 1]) {
 			const m = argv[++i];
 			if (m !== "mcp" && m !== "cli") throw new Error("--mode must be mcp or cli");
@@ -207,7 +206,10 @@ function setupSandbox(runDir: string, task: "tasklet" | "canvas"): string {
 		fs.mkdirSync(path.join(ws, "audio"), { recursive: true });
 		fs.writeFileSync(path.join(ws, "audio", "bed.wav"), makeAmbientBedWav(4));
 	}
-	fs.writeFileSync(path.join(ws, "package.json"), JSON.stringify({ name: "demoreel-eval-ws", private: true, type: "module" }, null, 2) + "\n");
+	fs.writeFileSync(
+		path.join(ws, "package.json"),
+		JSON.stringify({ name: "demoreel-eval-ws", private: true, type: "module" }, null, 2) + "\n",
+	);
 	const scopeDir = path.join(ws, "node_modules", "@phil65");
 	fs.mkdirSync(scopeDir, { recursive: true });
 	fs.symlinkSync(REPO_ROOT, path.join(scopeDir, "demoreel"), "dir");
@@ -360,7 +362,8 @@ function findOutputs(ws: string): {
 			else if (ent.name === "marks.json") found.marksPath = full;
 			else if (ent.name.endsWith(".mp4") && ent.name !== "recording.mp4") found.mp4Path = full;
 			else if (ent.name.endsWith(".vtt")) found.vttPath = full;
-			else if (ent.name.endsWith(".png") && /sheet|contact|framesheet|grid|review/i.test(ent.name)) found.sheetPath = full;
+			else if (ent.name.endsWith(".png") && /sheet|contact|framesheet|grid|review/i.test(ent.name))
+				found.sheetPath = full;
 		}
 	};
 	walk(outBase);
@@ -401,7 +404,7 @@ async function runSingleModel(apiKey: string, model: string, cfg: EvalConfig): P
 	}
 
 	let mcpClient: Client | null = null;
-	let mcpToolNames = new Set<string>();
+	const mcpToolNames = new Set<string>();
 	const tools: OpenRouterTool[] = [...buildWorkspaceTools(cfg.mode)];
 
 	if (cfg.mode === "mcp") {
@@ -510,7 +513,9 @@ async function runSingleModel(apiKey: string, model: string, cfg: EvalConfig): P
 					try {
 						if (name === "list_files") {
 							const dir = resolveInside(ws, String(args.dir ?? "."));
-							const entries = fs.readdirSync(dir, { withFileTypes: true }).map((e) => (e.isDirectory() ? `${e.name}/` : e.name));
+							const entries = fs
+								.readdirSync(dir, { withFileTypes: true })
+								.map((e) => (e.isDirectory() ? `${e.name}/` : e.name));
 							outText = entries.join("\n") || "(empty)";
 						} else if (name === "read_file") {
 							const p = resolveInside(ws, String(args.path ?? ""));
@@ -557,13 +562,17 @@ async function runSingleModel(apiKey: string, model: string, cfg: EvalConfig): P
 								{ name, arguments: args },
 								{ timeout: 300_000, resetTimeoutOnProgress: true },
 							);
-							const blocks = (res.content as Array<{ type: string; text?: string; data?: string; mimeType?: string }>) ?? [];
+							const blocks =
+								(res.content as Array<{ type: string; text?: string; data?: string; mimeType?: string }>) ?? [];
 							const textParts: string[] = [];
 							for (const b of blocks) {
 								if (b.type === "text" && b.text) textParts.push(b.text);
 								if (b.type === "image" && b.data) {
 									imageCount++;
-									const imgFile = path.join(capturesDir, `turn-${String(turn).padStart(2, "0")}-${name}-${imageCount}.png`);
+									const imgFile = path.join(
+										capturesDir,
+										`turn-${String(turn).padStart(2, "0")}-${name}-${imageCount}.png`,
+									);
 									fs.writeFileSync(imgFile, Buffer.from(b.data, "base64"));
 									pendingImages.push({
 										label: `Image returned by ${name} on turn ${turn}`,
@@ -649,9 +658,13 @@ async function runSingleModel(apiKey: string, model: string, cfg: EvalConfig): P
 	let hasVideoStream = false;
 	let hasAudioStream = false;
 	if (outputs.mp4Path && mp4Bytes > 0) {
-		const probe = spawnSync("ffprobe", ["-v", "error", "-show_entries", "stream=codec_type", "-of", "json", outputs.mp4Path], {
-			encoding: "utf8",
-		});
+		const probe = spawnSync(
+			"ffprobe",
+			["-v", "error", "-show_entries", "stream=codec_type", "-of", "json", outputs.mp4Path],
+			{
+				encoding: "utf8",
+			},
+		);
 		if (probe.status === 0) {
 			const streams = JSON.parse(probe.stdout).streams as Array<{ codec_type: string }>;
 			hasVideoStream = streams.some((s) => s.codec_type === "video");
@@ -728,7 +741,8 @@ function renderReport(reports: ModelReport[]): string {
 		"| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | :---: | :---: | :---: | --- | --- |",
 	];
 	for (const r of reports) {
-		const pass = r.projectValid && r.hasMp4 && r.hasVideoStream && r.hasAudioStream && r.voiceErrors === 0 && !r.fatalError;
+		const pass =
+			r.projectValid && r.hasMp4 && r.hasVideoStream && r.hasAudioStream && r.voiceErrors === 0 && !r.fatalError;
 		const cost = r.costUsd > 0 ? `$${r.costUsd.toFixed(4)}` : "-";
 		const mp4 = r.hasMp4 ? `${(r.mp4Bytes / 1024).toFixed(0)}KB${r.hasAudioStream ? "+AAC" : " (no audio)"}` : "none";
 		const vlint = `${r.voiceErrors}E/${r.voiceWarnings}W`;
@@ -764,7 +778,7 @@ async function main() {
 		process.exit(1);
 	}
 	if (!fs.existsSync(CLI_JS)) {
-		console.error("error: dist/cli.js not built yet — run `npm run build:lib` first");
+		console.error("error: dist/cli.js not built yet — run `bun run build:lib` first");
 		process.exit(1);
 	}
 	const cfg = parseCliArgs(process.argv.slice(2));

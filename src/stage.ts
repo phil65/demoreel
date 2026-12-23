@@ -133,7 +133,10 @@ export function planStage(spec: StageSpec, loaded: Record<string, LoadedScreen>,
 	const frames = Object.fromEntries(
 		ids.map((id) => {
 			const f = spec.screens[id].frame ?? "auto";
-			return [id, f === "auto" ? (loaded[id].height > loaded[id].width ? "phone" : "laptop") : f] as [string, DeviceFrame];
+			return [id, f === "auto" ? (loaded[id].height > loaded[id].width ? "phone" : "laptop") : f] as [
+				string,
+				DeviceFrame,
+			];
 		}),
 	);
 	const placements = arrange(spec, loaded, frames);
@@ -153,7 +156,8 @@ export function planStage(spec: StageSpec, loaded: Record<string, LoadedScreen>,
 		if (pending.has(id)) throw new DemoreelError(`screens.${id}.startAt depends on itself`);
 		pending.add(id);
 		const s = spec.screens[id];
-		if (s.startAt === "end") throw new DemoreelError(`screens.${id}.startAt: "end" is the end of the video; use "<screen>:end"`);
+		if (s.startAt === "end")
+			throw new DemoreelError(`screens.${id}.startAt: "end" is the end of the video; use "<screen>:end"`);
 		const at = s.startAt === undefined ? 0 : momentMs(s.startAt, "done", `screens.${id}.startAt`, id);
 		pending.delete(id);
 		starts[id] = Math.max(0, at + (s.startOffset ?? 0));
@@ -168,12 +172,19 @@ export function planStage(spec: StageSpec, loaded: Record<string, LoadedScreen>,
 		});
 		if (hits.length === 1) return hits[0];
 		if (hits.length > 1) {
-			throw new DemoreelError(`${where}: "${label}" exists on ${hits.map((h) => h.id).join(" and ")}`, `write "${hits[0].id}:${label}"`);
+			throw new DemoreelError(
+				`${where}: "${label}" exists on ${hits.map((h) => h.id).join(" and ")}`,
+				`write "${hits[0].id}:${label}"`,
+			);
 		}
-		const known = screens.flatMap((id) => (loaded[id].timeline?.actions ?? []).flatMap((a) => (labelOf(a) ? [`"${id}:${labelOf(a)}"`] : [])));
+		const known = screens.flatMap((id) =>
+			(loaded[id].timeline?.actions ?? []).flatMap((a) => (labelOf(a) ? [`"${id}:${labelOf(a)}"`] : [])),
+		);
 		throw new DemoreelError(
 			`${where}: no recorded action is labelled "${label}"`,
-			known.length ? `known: ${[...new Set(known)].join(", ")}` : 'label actions in the scenario: scene.click("#add", { label: "add task" })',
+			known.length
+				? `known: ${[...new Set(known)].join(", ")}`
+				: 'label actions in the scenario: scene.click("#add", { label: "add task" })',
 		);
 	}
 	/** Splits "<screen>:<rest>". */
@@ -274,7 +285,10 @@ export function planStage(spec: StageSpec, loaded: Record<string, LoadedScreen>,
 		const pitch = cue.pitch ?? 3;
 		const zoom = cue.zoom ?? (uv ? 1.8 : 1);
 		const base = screenView(plane, { ...uv, yaw, pitch, zoom }, aspect);
-		push(atMs, base, `camera ${id}${cue.target ? ` ${cue.target}` : ""}`, { id, at: uv ? pointOnScreen(plane, uv.u, uv.v) : plane.center });
+		push(atMs, base, `camera ${id}${cue.target ? ` ${cue.target}` : ""}`, {
+			id,
+			at: uv ? pointOnScreen(plane, uv.u, uv.v) : plane.center,
+		});
 		if (!cue.follow) return;
 		// Close-ups in order, each starting a little before its action, but not before the previous one is done.
 		let from = atMs;
@@ -321,17 +335,26 @@ export function planStage(spec: StageSpec, loaded: Record<string, LoadedScreen>,
 		const { width: w, height: h } = loaded[id];
 		let closest = 0;
 		for (let f = 0; f < track.length; f += 5) {
-			for (const [u, v] of [[0.5, 0.5], [0.1, 0.1], [0.9, 0.1], [0.1, 0.9], [0.9, 0.9]]) {
+			for (const [u, v] of [
+				[0.5, 0.5],
+				[0.1, 0.1],
+				[0.9, 0.1],
+				[0.1, 0.9],
+				[0.9, 0.9],
+			]) {
 				const p = pointOnScreen(planes[id], u, v);
 				const at = project(track[f], aspect, p);
-				if (at && at.x > -0.3 && at.x < 1.3 && at.y > -0.3 && at.y < 1.3) closest = Math.max(closest, magnification(track[f], p, planes[id], w, height));
+				if (at && at.x > -0.3 && at.x < 1.3 && at.y > -0.3 && at.y < 1.3)
+					closest = Math.max(closest, magnification(track[f], p, planes[id], w, height));
 			}
 			const aim = magnification(track[f], track[f].target, planes[id], w, height);
 			if (Number.isFinite(aim)) closest = Math.max(closest, Math.min(aim, 1));
 		}
 		// Oversample: the texture is filtered again when it is projected.
 		const scale = Math.min(1, closest * 1.5);
-		return scale > 0.8 ? { width: w, height: h } : { width: even(w * Math.max(0.1, scale)), height: even(h * Math.max(0.1, scale)) };
+		return scale > 0.8
+			? { width: w, height: h }
+			: { width: even(w * Math.max(0.1, scale)), height: even(h * Math.max(0.1, scale)) };
 	};
 
 	// --- Projected targets, captions and marks -------------------------------------------------
@@ -340,9 +363,12 @@ export function planStage(spec: StageSpec, loaded: Record<string, LoadedScreen>,
 		return project(viewAt(ms), aspect, pointOnScreen(planes[id], x / vp.width, y / vp.height));
 	};
 	const projected = (id: string, b: Box, ms: number): NormRect | null => {
-		const corners = [[b.x, b.y], [b.x + b.width, b.y], [b.x, b.y + b.height], [b.x + b.width, b.y + b.height]].map(([x, y]) =>
-			projectedPoint(id, x, y, ms),
-		);
+		const corners = [
+			[b.x, b.y],
+			[b.x + b.width, b.y],
+			[b.x, b.y + b.height],
+			[b.x + b.width, b.y + b.height],
+		].map(([x, y]) => projectedPoint(id, x, y, ms));
 		if (corners.some((c) => c === null)) return null;
 		const xs = corners.map((c) => (c as { x: number }).x);
 		const ys = corners.map((c) => (c as { y: number }).y);
@@ -373,7 +399,8 @@ export function planStage(spec: StageSpec, loaded: Record<string, LoadedScreen>,
 			if (a.point && (a.kind === "click" || a.kind === "select" || a.kind === "type")) {
 				const t = a.kind === "type" ? startMs : endMs;
 				const p = projectedPoint(id, a.point.x, a.point.y, t);
-				if (p && p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1 && t <= durationMs) marks.points.push({ t: sec(t), x: r4(p.x), y: r4(p.y), label, kind: a.kind });
+				if (p && p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1 && t <= durationMs)
+					marks.points.push({ t: sec(t), x: r4(p.x), y: r4(p.y), label, kind: a.kind });
 			}
 		}
 	}
@@ -387,15 +414,29 @@ export function planStage(spec: StageSpec, loaded: Record<string, LoadedScreen>,
 		if (!tl || !dir) continue;
 		const look = { ...DEFAULT_LOOK, ...tl.options?.look };
 		if (look.crop) warnings.push(`"${id}": look.crop is ignored on a stage`);
-		captions.push(...tl.captions.map((c) => ({ ...c, startMs: toStage(id, c.startMs), endMs: toStage(id, c.endMs), look })));
-		overlays.push(...keycapAnnotations(tl.actions.map((a) => ({ ...a, startMs: toStage(id, a.startMs) })), look, overlays.length + 1));
+		captions.push(
+			...tl.captions.map((c) => ({ ...c, startMs: toStage(id, c.startMs), endMs: toStage(id, c.endMs), look })),
+		);
+		overlays.push(
+			...keycapAnnotations(
+				tl.actions.map((a) => ({ ...a, startMs: toStage(id, a.startMs) })),
+				look,
+				overlays.length + 1,
+			),
+		);
 		if (look.watermark && !watermarked) {
 			watermarked = true;
 			overlays.push(...imageAnnotations([], { durationMs, baseDir: dir, watermark: look.watermark, startZIndex: 0 }));
 		}
 		for (const v of tl.voiceCues ?? []) {
 			const startMs = toStage(id, v.startMs);
-			const cue = { ...v, id: `${prefix(id)}${v.id}`, startMs, endMs: startMs + v.durationMs, audioFile: path.resolve(dir, v.audioFile) };
+			const cue = {
+				...v,
+				id: `${prefix(id)}${v.id}`,
+				startMs,
+				endMs: startMs + v.durationMs,
+				audioFile: path.resolve(dir, v.audioFile),
+			};
 			voiceCues.push(cue);
 			marks.regions.push({ start: sec(startMs), end: sec(cue.endMs), label: `${cue.id}: ${v.text}`, kind: "voice" });
 		}
@@ -403,7 +444,12 @@ export function planStage(spec: StageSpec, loaded: Record<string, LoadedScreen>,
 	voiceCues.sort((a, b) => a.startMs - b.startMs);
 	(spec.captions ?? []).forEach((c, i) => {
 		const startMs = Math.max(0, momentMs(c.at, "arrive", `captions[${i}].at`) + (c.offset ?? 0));
-		captions.push({ text: c.text, startMs, endMs: Math.min(durationMs, startMs + (c.duration ?? 3000)), look: DEFAULT_LOOK });
+		captions.push({
+			text: c.text,
+			startMs,
+			endMs: Math.min(durationMs, startMs + (c.duration ?? 3000)),
+			look: DEFAULT_LOOK,
+		});
 	});
 	// All captions share two slots (bottom, top), so they are placed together.
 	for (const c of placeCaptions(captions, targets, (c) => (c as (typeof captions)[number]).look.captionPosition)) {
@@ -413,7 +459,12 @@ export function planStage(spec: StageSpec, loaded: Record<string, LoadedScreen>,
 		marks.spans.push({ start: sec(c.startMs), end: sec(c.endMs), label: c.text, kind: "caption", ...at });
 	}
 	spans.forEach((s, i) => {
-		const region: MarkRegion = { start: sec(s.startMs), end: sec(spans[i + 1]?.startMs ?? durationMs), label: s.label, kind: "camera" };
+		const region: MarkRegion = {
+			start: sec(s.startMs),
+			end: sec(spans[i + 1]?.startMs ?? durationMs),
+			label: s.label,
+			kind: "camera",
+		};
 		if ((region.end as number) > (region.start as number)) marks.regions.push(region);
 	});
 	marks.points.sort((a, b) => a.t - b.t);
@@ -481,7 +532,11 @@ export function planStage(spec: StageSpec, loaded: Record<string, LoadedScreen>,
 }
 
 /** Lines the devices up from left to right, turned towards the audience; phones stand in front. */
-function arrange(spec: StageSpec, loaded: Record<string, LoadedScreen>, frames: Record<string, DeviceFrame>): Record<string, Placement> {
+function arrange(
+	spec: StageSpec,
+	loaded: Record<string, LoadedScreen>,
+	frames: Record<string, DeviceFrame>,
+): Record<string, Placement> {
 	const ids = Object.keys(spec.screens);
 	const sizes = ids.map((id) => screenSize(frames[id], loaded[id].width / loaded[id].height));
 	const widths = ids.map((id, i) => (sizes[i].width + 2 * DEVICES[frames[id]].bezel) * (spec.screens[id].scale ?? 1));
@@ -521,7 +576,13 @@ export function changeIntervals(
 	const list: [number, number][] = tl.frameTimes.map((t) => [t - 50, t + 100]);
 	samples.forEach((s, i) => {
 		const p = samples[i - 1];
-		const still = p && p.cx === s.cx && p.cy === s.cy && p.cursorType === s.cursorType && p.visible === s.visible && s.interactionType === "move";
+		const still =
+			p &&
+			p.cx === s.cx &&
+			p.cy === s.cy &&
+			p.cursorType === s.cursorType &&
+			p.visible === s.visible &&
+			s.interactionType === "move";
 		if (!still) list.push([Math.min(p?.timeMs ?? s.timeMs, s.timeMs) - 50, s.timeMs + CURSOR_SETTLE_MS]);
 	});
 	for (const a of annotations) for (const t of [a.startMs, a.endMs]) list.push([t - 50, t + 100]);
@@ -545,7 +606,12 @@ function closeViews(l: LoadedScreen): CloseView[] {
 	if (!tl) return [];
 	return tl.zoomRegions.flatMap((z) => {
 		const inside = tl.actions.filter(
-			(a) => (a.zoomBox ?? a.box) && a.zoom && a.arriveMs <= z.endMs && a.endMs >= z.startMs && (z.source === "manual") === (a.kind === "zoom"),
+			(a) =>
+				(a.zoomBox ?? a.box) &&
+				a.zoom &&
+				a.arriveMs <= z.endMs &&
+				a.endMs >= z.startMs &&
+				(z.source === "manual") === (a.kind === "zoom"),
 		);
 		if (!inside.length) return [];
 		const boxes = inside.map((a) => (a.zoomBox ?? a.box) as Box);
@@ -575,7 +641,17 @@ const VIDEO = /\.(mp4|m4v|mov|webm|mkv)$/i;
 const SCRIPT = /\.[cm]?[jt]s$/i;
 
 async function probeSize(file: string): Promise<{ width: number; height: number }> {
-	const out = await run(ffprobeBin(), ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0:s=x", file]);
+	const out = await run(ffprobeBin(), [
+		"-v",
+		"error",
+		"-select_streams",
+		"v:0",
+		"-show_entries",
+		"stream=width,height",
+		"-of",
+		"csv=p=0:s=x",
+		file,
+	]);
 	const m = /^(\d+)x(\d+)/.exec(out.trim());
 	if (!m) throw new DemoreelError(`${file} has no readable video or image stream`);
 	return { width: Number(m[1]), height: Number(m[2]) };
@@ -589,15 +665,28 @@ export async function loadScreen(source: string): Promise<LoadedScreen> {
 		const file = path.join(source, timeline.files?.recording ?? "recording.mp4");
 		if (!fs.existsSync(file)) throw new DemoreelError(`recording not found: ${file}`, "re-run `demoreel run`");
 		const cursor = `${file}.cursor.json`;
-		const samples = fs.existsSync(cursor) ? (JSON.parse(fs.readFileSync(cursor, "utf8")).samples as CursorSample[]) : [];
-		return { kind: "recording", file, ...timeline.frameSize, durationMs: timeline.durationMs, dir: source, timeline, samples };
+		const samples = fs.existsSync(cursor)
+			? (JSON.parse(fs.readFileSync(cursor, "utf8")).samples as CursorSample[])
+			: [];
+		return {
+			kind: "recording",
+			file,
+			...timeline.frameSize,
+			durationMs: timeline.durationMs,
+			dir: source,
+			timeline,
+			samples,
+		};
 	}
 	if (IMAGE.test(source)) return { kind: "image", file: source, ...(await probeSize(source)), durationMs: 0 };
 	if (VIDEO.test(source)) {
 		const durationMs = Math.round((await probeDuration(source)) * 1000);
 		return { kind: "video", file: source, ...(await probeSize(source)), durationMs };
 	}
-	throw new DemoreelError(`cannot show ${source} on a screen`, "use a scenario file, a demoreel output directory, a video or an image");
+	throw new DemoreelError(
+		`cannot show ${source} on a screen`,
+		"use a scenario file, a demoreel output directory, a video or an image",
+	);
 }
 
 export interface LoadedStage {
@@ -631,10 +720,14 @@ export async function loadStage(target: string): Promise<LoadedStage> {
 		const name = spec.name ?? fallback;
 		return { spec: { ...spec, name }, baseDir, outDir: path.resolve("out", name), file: abs };
 	};
-	if (VIDEO.test(abs) || IMAGE.test(abs)) return named({ screens: { screen: { source: path.basename(abs) } } }, `${stem}-stage`);
+	if (VIDEO.test(abs) || IMAGE.test(abs))
+		return named({ screens: { screen: { source: path.basename(abs) } } }, `${stem}-stage`);
 	if (SCRIPT.test(abs)) return named(parseStage(await loadModule(abs, (m) => m.default ?? m.stage), target), stem);
 	try {
-		return named(parseStage(JSON.parse(fs.readFileSync(abs, "utf8")), target), stem === "stage" ? path.basename(baseDir) : stem);
+		return named(
+			parseStage(JSON.parse(fs.readFileSync(abs, "utf8")), target),
+			stem === "stage" ? path.basename(baseDir) : stem,
+		);
 	} catch (e) {
 		if (e instanceof SyntaxError) throw new DemoreelError(`${target} is not valid JSON: ${e.message}`);
 		throw e;
@@ -699,7 +792,8 @@ export async function renderStage(input: StageSpec, opts: RenderStageOptions = {
 		if (SCRIPT.test(source)) {
 			const scenarioFile = source;
 			source = path.join(outDir, "screens", id);
-			if (opts.record === false && fs.existsSync(path.join(source, "timeline.json"))) log(`  reusing the recording of "${id}"`);
+			if (opts.record === false && fs.existsSync(path.join(source, "timeline.json")))
+				log(`  reusing the recording of "${id}"`);
 			else {
 				log(`recording "${id}" -> ${source}`);
 				const scenario = await loadScenario(scenarioFile);
@@ -718,10 +812,13 @@ export async function renderStage(input: StageSpec, opts: RenderStageOptions = {
 		...spec,
 		$schema: STAGE_SCHEMA_URL,
 		name,
-		screens: Object.fromEntries(Object.entries(spec.screens).map(([id, s]) => [id, { ...s, source: portable(sources[id]) }])),
+		screens: Object.fromEntries(
+			Object.entries(spec.screens).map(([id, s]) => [id, { ...s, source: portable(sources[id]) }]),
+		),
 		...(spec.music ? { music: portableMusic(spec.music as MusicInput, baseDir, portable) } : {}),
 	};
-	if (!opts.file || path.resolve(opts.file) !== stagePath) fs.writeFileSync(stagePath, `${JSON.stringify(resolved, null, 2)}\n`);
+	if (!opts.file || path.resolve(opts.file) !== stagePath)
+		fs.writeFileSync(stagePath, `${JSON.stringify(resolved, null, 2)}\n`);
 	const marksPath = path.join(outDir, "marks.json");
 	fs.writeFileSync(marksPath, JSON.stringify(marks, null, 1));
 
@@ -741,7 +838,9 @@ export async function renderStage(input: StageSpec, opts: RenderStageOptions = {
 		(page, software) =>
 			page.evaluate(
 				(req) =>
-					(window as unknown as { demoreel: { renderStage(r: unknown): Promise<{ bytes: number; renderMs: number }> } }).demoreel.renderStage(req),
+					(
+						window as unknown as { demoreel: { renderStage(r: unknown): Promise<{ bytes: number; renderMs: number }> } }
+					).demoreel.renderStage(req),
 				{ plan, urls: Object.fromEntries([...media.keys()].map((u, i) => [ids[i], u])), software },
 			),
 	);
@@ -752,14 +851,27 @@ export async function renderStage(input: StageSpec, opts: RenderStageOptions = {
 	if (planned.voiceCues.length || wantsMusic) {
 		try {
 			const musicPath = wantsMusic
-				? (await resolveMusicTrack(music, { durationMs: planned.durationMs, baseDir: opts.music ? process.cwd() : baseDir, log })).filePath
+				? (
+						await resolveMusicTrack(music, {
+							durationMs: planned.durationMs,
+							baseDir: opts.music ? process.cwd() : baseDir,
+							log,
+						})
+					).filePath
 				: undefined;
-			audio = await muxAudioTracks(outputPath, { voiceCues: planned.voiceCues, musicPath, music, outputDurationMs: planned.durationMs, baseDir: outDir });
+			audio = await muxAudioTracks(outputPath, {
+				voiceCues: planned.voiceCues,
+				musicPath,
+				music,
+				outputDurationMs: planned.durationMs,
+				baseDir: outDir,
+			});
 		} catch (e) {
 			warnings.push(`audio mux skipped: ${(e as Error).message}`);
 		}
 	}
-	for (const f of lintVoiceCues(planned.voiceCues, planned.durationMs)) warnings.push(`[voice:${f.severity}] ${f.message}`);
+	for (const f of lintVoiceCues(planned.voiceCues, planned.durationMs))
+		warnings.push(`[voice:${f.severity}] ${f.message}`);
 	return {
 		name,
 		outDir,

@@ -128,7 +128,10 @@ export function compose(input: ComposeInput, opts: { keepProjectFrom?: string } 
 	const projectPath = path.join(input.outDir, `${input.name}.openscreen`);
 	const resolvedImages = (input.images ?? []).map((img) => ({
 		...img,
-		src: img.src.startsWith("data:") || path.isAbsolute(img.src) ? img.src : path.resolve(input.baseDir ?? process.cwd(), img.src),
+		src:
+			img.src.startsWith("data:") || path.isAbsolute(img.src)
+				? img.src
+				: path.resolve(input.baseDir ?? process.cwd(), img.src),
 	}));
 	const resolvedLook = look.watermark
 		? {
@@ -162,7 +165,13 @@ export function compose(input: ComposeInput, opts: { keepProjectFrom?: string } 
 		const prev = JSON.parse(fs.readFileSync(opts.keepProjectFrom, "utf8"));
 		project = {
 			...prev,
-			editor: { ...prev.editor, zoomRegions, trimRegions, speedRegions, annotationRegions: project.editor.annotationRegions },
+			editor: {
+				...prev.editor,
+				zoomRegions,
+				trimRegions,
+				speedRegions,
+				annotationRegions: project.editor.annotationRegions,
+			},
 		};
 	}
 	fs.writeFileSync(projectPath, JSON.stringify(project, null, 2));
@@ -287,12 +296,19 @@ export function outputFiles(dir: string): { name: string; video: string; marks: 
 /** Re-derives zoom / idle regions, project and marks from an output dir's timeline.json. */
 export function rezoom(
 	dir: string,
-	overrides: { zoom?: Partial<ZoomOptions>; trimIdle?: Partial<IdleOptions> | boolean; look?: Partial<LookOptions>; cursor?: CursorStyle } = {},
+	overrides: {
+		zoom?: Partial<ZoomOptions>;
+		trimIdle?: Partial<IdleOptions> | boolean;
+		look?: Partial<LookOptions>;
+		cursor?: CursorStyle;
+	} = {},
 ): ComposeResult {
 	const tl = readTimeline(dir);
 	const recording = path.join(dir, tl.files?.recording ?? "recording.mp4");
 	const cursorFile = `${recording}.cursor.json`;
-	const samples: CursorSample[] = fs.existsSync(cursorFile) ? JSON.parse(fs.readFileSync(cursorFile, "utf8")).samples : [];
+	const samples: CursorSample[] = fs.existsSync(cursorFile)
+		? JSON.parse(fs.readFileSync(cursorFile, "utf8")).samples
+		: [];
 	const trimIdle =
 		overrides.trimIdle === undefined
 			? tl.options?.trimIdle

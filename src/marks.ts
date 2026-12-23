@@ -104,7 +104,8 @@ export function targetRects(input: Pick<MarksInput, "actions" | "viewport" | "la
 }
 
 const overlapArea = (a: NormRect, b: { x: number; y: number; w: number; h: number }) =>
-	Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+	Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) *
+	Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
 
 /**
  * Resolves `captionPosition: "auto"`: bottom, unless the caption would cover a target active

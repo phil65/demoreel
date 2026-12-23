@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { boxToStage, stageLayout, toStage, zoomRect } from "../src/layout.ts";
-import { buildCursorData, buildProject, DEFAULT_LOOK, formatKeycap, keycapAnnotations, normalizeSamples } from "../src/project.ts";
+import {
+	buildCursorData,
+	buildProject,
+	DEFAULT_LOOK,
+	formatKeycap,
+	keycapAnnotations,
+	normalizeSamples,
+} from "../src/project.ts";
 import { validateProject } from "../src/render.ts";
 import type { CursorSample } from "../src/types.ts";
 
@@ -14,7 +21,15 @@ describe("normalizeSamples (cursor telemetry)", () => {
 		];
 		const out = normalizeSamples(samples);
 		expect(out.map((s) => s.timeMs)).toEqual([0, 10, 20]);
-		expect(out[0]).toEqual({ timeMs: 0, cx: 0.5, cy: 0.2, assetId: null, visible: true, cursorType: "arrow", interactionType: "move" });
+		expect(out[0]).toEqual({
+			timeMs: 0,
+			cx: 0.5,
+			cy: 0.2,
+			assetId: null,
+			visible: true,
+			cursorType: "arrow",
+			interactionType: "move",
+		});
 		expect(out[1].cx).toBe(0.1235);
 		expect(out[1].interactionType).toBe("click");
 		expect(out[2]).toMatchObject({ cx: 1, cy: 0 });
@@ -49,7 +64,17 @@ describe("normalizeSamples (cursor telemetry)", () => {
 describe("buildProject + OpenScreen validation", () => {
 	const project = buildProject({
 		videoPath: "/tmp/demoreel-test/recording.mp4",
-		zoomRegions: [{ id: "zoom-1", startMs: 100, endMs: 2000, depth: 2, focus: { cx: 0.4, cy: 0.5 }, focusMode: "manual", source: "auto" }],
+		zoomRegions: [
+			{
+				id: "zoom-1",
+				startMs: 100,
+				endMs: 2000,
+				depth: 2,
+				focus: { cx: 0.4, cy: 0.5 },
+				focusMode: "manual",
+				source: "auto",
+			},
+		],
 		captions: [{ text: "Hello", startMs: 0, endMs: 1500 }],
 		trimRegions: [{ id: "trim-1", startMs: 3000, endMs: 4000 }],
 		speedRegions: [{ id: "speed-1", startMs: 5000, endMs: 6000, speed: 3 }],
@@ -72,7 +97,12 @@ describe("buildProject + OpenScreen validation", () => {
 	});
 
 	it("applies look options and caption position", () => {
-		const p = buildProject({ videoPath: "/x.mp4", zoomRegions: [], captions: [{ text: "t", startMs: 0, endMs: 1 }], look: { padding: 10, captionPosition: "top" } });
+		const p = buildProject({
+			videoPath: "/x.mp4",
+			zoomRegions: [],
+			captions: [{ text: "t", startMs: 0, endMs: 1 }],
+			look: { padding: 10, captionPosition: "top" },
+		});
 		expect(p.editor.padding).toBe(10);
 		expect(p.editor.annotationRegions[0].position.y).toBe(3.5);
 		expect(p.editor.wallpaper).toBe(DEFAULT_LOOK.wallpaper);
@@ -96,7 +126,10 @@ describe("stage layout", () => {
 	});
 	it("zoomRect scales around the focus", () => {
 		const l = stageLayout(vp, { padding: 0, aspectRatio: "16:9" });
-		const r = zoomRect(boxToStage(l, vp, { x: 960 - 96, y: 540 - 54, width: 192, height: 108 }), 2, { cx: 0.5, cy: 0.5 });
+		const r = zoomRect(boxToStage(l, vp, { x: 960 - 96, y: 540 - 54, width: 192, height: 108 }), 2, {
+			cx: 0.5,
+			cy: 0.5,
+		});
 		expect(r.w).toBeCloseTo(0.15);
 		expect(r.x + r.w / 2).toBeCloseTo(0.5);
 	});
@@ -113,7 +146,15 @@ describe("keycap HUD annotations", () => {
 	it("stays opt-in by default, supports per-action showKey, and validates cleanly in OpenScreen", async () => {
 		const actions = [
 			{ kind: "press" as const, startMs: 1000, arriveMs: 1000, endMs: 1000, text: "Control+k", label: "Control+k" },
-			{ kind: "press" as const, startMs: 1600, arriveMs: 1600, endMs: 1600, text: "Enter", label: "Enter", showKey: true },
+			{
+				kind: "press" as const,
+				startMs: 1600,
+				arriveMs: 1600,
+				endMs: 1600,
+				text: "Enter",
+				label: "Enter",
+				showKey: true,
+			},
 		];
 		expect(keycapAnnotations(actions, DEFAULT_LOOK).map((a) => a.content)).toEqual(["↵"]);
 
@@ -138,7 +179,8 @@ describe("keycap HUD annotations", () => {
 
 describe("OpenScreen blur, arrow, image/watermark, captionAnimation, showBlur, and crop", () => {
 	it("builds valid OpenScreen annotations for blur, arrow, image, watermark, captionAnimation, showBlur, and crop", async () => {
-		const tinyPng = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+		const tinyPng =
+			"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 		const proj = buildProject({
 			videoPath: "/tmp/x.mp4",
 			viewport: { width: 1920, height: 1080 },
@@ -240,7 +282,18 @@ describe("OpenScreen blur, arrow, image/watermark, captionAnimation, showBlur, a
 			captions: [],
 			blurs: [{ startMs: 0, endMs: "end", box, mode: "dom", label: "api key" }],
 			arrows: [{ startMs: 500, endMs: 2500, box, direction: "down-right", label: "deploy" }],
-			images: [{ startMs: 1000, endMs: 3000, src: "data:image/png;base64,AA==", x: 70, y: 10, width: 15, height: 10, label: "badge" }],
+			images: [
+				{
+					startMs: 1000,
+					endMs: 3000,
+					src: "data:image/png;base64,AA==",
+					x: 70,
+					y: 10,
+					width: 15,
+					height: 10,
+					label: "badge",
+				},
+			],
 			zoomRegions,
 			layout: stageLayout(vp, DEFAULT_LOOK),
 			look: DEFAULT_LOOK,

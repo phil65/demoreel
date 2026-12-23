@@ -68,10 +68,12 @@ describe("music config & ducking helpers", () => {
 
 	it("extracts inline base64 audio from Gemini Interactions API variants", () => {
 		const b64 = Buffer.from("fake-mp3-bytes").toString("base64");
-		expect(extractLyriaAudio({ output_audio: { data: b64, mime_type: "audio/mp3" } })?.data.toString()).toBe("fake-mp3-bytes");
-		expect(extractLyriaAudio({ outputs: [{ type: "audio", data: b64, mime_type: "audio/mp3" }] })?.data.toString()).toBe(
+		expect(extractLyriaAudio({ output_audio: { data: b64, mime_type: "audio/mp3" } })?.data.toString()).toBe(
 			"fake-mp3-bytes",
 		);
+		expect(
+			extractLyriaAudio({ outputs: [{ type: "audio", data: b64, mime_type: "audio/mp3" }] })?.data.toString(),
+		).toBe("fake-mp3-bytes");
 		expect(
 			extractLyriaAudio({ steps: [{ content: [{ type: "audio", data: b64, mime_type: "audio/wav" }] }] })?.mimeType,
 		).toBe("audio/wav");
@@ -238,9 +240,11 @@ describe("muxAudioTracks (real ffmpeg)", () => {
 				sample_rate?: string;
 			}>;
 			expect(streams.some((s) => s.codec_type === "video")).toBe(true);
-			expect(streams.some((s) => s.codec_type === "audio" && s.codec_name === "aac" && s.channels === 2 && s.sample_rate === "48000")).toBe(
-				true,
-			);
+			expect(
+				streams.some(
+					(s) => s.codec_type === "audio" && s.codec_name === "aac" && s.channels === 2 && s.sample_rate === "48000",
+				),
+			).toBe(true);
 		} finally {
 			fs.rmSync(tmp, { recursive: true, force: true });
 		}

@@ -65,7 +65,14 @@ export {
 	type ResolvedMusicTrack,
 	resolveMusicTrack,
 } from "./music.ts";
-export { DEFAULT_ZOOM_OPTIONS, DEPTH_SCALES, deriveZoomRegions, depthForBox, normalizeDepth, type ZoomOptions } from "./zoom.ts";
+export {
+	DEFAULT_ZOOM_OPTIONS,
+	DEPTH_SCALES,
+	deriveZoomRegions,
+	depthForBox,
+	normalizeDepth,
+	type ZoomOptions,
+} from "./zoom.ts";
 export { DEFAULT_IDLE_OPTIONS, deriveIdleRegions, idleIntervals, type IdleOptions, sourceToOutputMs } from "./idle.ts";
 export {
 	arrowAnnotations,
@@ -101,8 +108,22 @@ export { exportGif, type GifOptions, type GifResult } from "./gif.ts";
 export { buildMarks, type Marks, type MarkPoint, type MarkRegion, type MarkSpan, type MarksInput } from "./marks.ts";
 export { stageLayout, type StageLayout } from "./layout.ts";
 export { compose, rezoom, readTimeline, type Timeline, TIMELINE_VERSION } from "./compose.ts";
-export { type CursorStyle, type RenderOptions, type RenderResult, renderProject, type ValidationResult, validateProject } from "./render.ts";
-export { contactSheet, extractFrame, findFramesheet, reviewSheet, type SheetOptions, type SheetResult } from "./sheet.ts";
+export {
+	type CursorStyle,
+	type RenderOptions,
+	type RenderResult,
+	renderProject,
+	type ValidationResult,
+	validateProject,
+} from "./render.ts";
+export {
+	contactSheet,
+	extractFrame,
+	findFramesheet,
+	reviewSheet,
+	type SheetOptions,
+	type SheetResult,
+} from "./sheet.ts";
 export { createMcpServer, runMcpServer } from "./mcp.ts";
 export { DemoreelError, detectGpu, type GpuMode, type GpuProbe } from "./env.ts";
 export { loadScenario } from "./load.ts";

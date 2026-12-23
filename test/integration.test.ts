@@ -62,16 +62,33 @@ describe.skipIf(!enabled)("integration: record + render", () => {
 			// marks.json is in output coordinates: the "add task" target box must sit on the
 			// (accent-coloured, #5b5bd6) button in the rendered, zoomed frame.
 			const marks = JSON.parse(fs.readFileSync(path.join(out, "marks.json"), "utf8"));
-			const target = marks.regions.find((m: { kind: string; label: string }) => m.kind === "target" && m.label === "click add task");
+			const target = marks.regions.find(
+				(m: { kind: string; label: string }) => m.kind === "target" && m.label === "click add task",
+			);
 			expect(target).toBeTruthy();
 			const t = (target.start + target.end) / 2;
-			const frame = spawnSync("ffmpeg", ["-v", "error", "-ss", String(t), "-i", r.outputPath, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]);
+			const frame = spawnSync("ffmpeg", [
+				"-v",
+				"error",
+				"-ss",
+				String(t),
+				"-i",
+				r.outputPath,
+				"-frames:v",
+				"1",
+				"-f",
+				"rawvideo",
+				"-pix_fmt",
+				"rgb24",
+				"-",
+			]);
 			expect(frame.status).toBe(0);
 			const px = (fx: number, fy: number) => {
 				const i = (Math.round(fy * 360) * 640 + Math.round(fx * 640)) * 3;
 				return [...frame.stdout.subarray(i, i + 3)];
 			};
-			const isAccent = ([r_, g, b]: number[]) => Math.abs(r_ - 0x5b) < 40 && Math.abs(g - 0x5b) < 40 && Math.abs(b - 0xd6) < 40;
+			const isAccent = ([r_, g, b]: number[]) =>
+				Math.abs(r_ - 0x5b) < 40 && Math.abs(g - 0x5b) < 40 && Math.abs(b - 0xd6) < 40;
 			for (const fx of [0.12, 0.88]) {
 				expect(isAccent(px(target.x + target.w * fx, target.y + target.h * 0.5))).toBe(true);
 			}
@@ -99,13 +116,31 @@ describe.skipIf(!enabled || !render)("integration: colours", () => {
 			cursor: { show: false },
 			async run(scene) {
 				// Left half: a light grey that clips to white when full-range video is read as limited range.
-				await scene.goto("data:text/html,<body style='margin:0;background:linear-gradient(90deg,%23f6f7fb 50%25,%235b5bd6 50%25)'>");
+				await scene.goto(
+					"data:text/html,<body style='margin:0;background:linear-gradient(90deg,%23f6f7fb 50%25,%235b5bd6 50%25)'>",
+				);
 				await scene.pause(600);
 			},
 		});
 		const rec = await recordScenario(scenario, { outDir: out, scenarioFile: file });
 		const r = await renderProject({ projectPath: rec.projectPath, quality: "source", frameRate: 30, log: () => {} });
-		const frame = spawnSync("ffmpeg", ["-v", "error", "-ss", "0.3", "-i", r.outputPath, "-sws_flags", "accurate_rnd+full_chroma_int", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]);
+		const frame = spawnSync("ffmpeg", [
+			"-v",
+			"error",
+			"-ss",
+			"0.3",
+			"-i",
+			r.outputPath,
+			"-sws_flags",
+			"accurate_rnd+full_chroma_int",
+			"-frames:v",
+			"1",
+			"-f",
+			"rawvideo",
+			"-pix_fmt",
+			"rgb24",
+			"-",
+		]);
 		const px = (x: number, y: number) => [...frame.stdout.subarray((y * 640 + x) * 3, (y * 640 + x) * 3 + 3)];
 		const near = (got: number[], want: number[], tolerance: number) =>
 			got.forEach((v, i) => expect(Math.abs(v - want[i]), `${got} vs ${want}`).toBeLessThanOrEqual(tolerance));
@@ -128,12 +163,29 @@ describe.skipIf(!enabled || !render)("integration: 3D stage", () => {
 		const stage = {
 			name: "duo",
 			size: { width: 640, height: 360 },
-			screens: { wide: { source: "wide.scenario.mjs" }, tall: { source: "tall.scenario.mjs", startAt: "wide:go", cursor: false } },
+			screens: {
+				wide: { source: "wide.scenario.mjs" },
+				tall: { source: "tall.scenario.mjs", startAt: "wide:go", cursor: false },
+			},
 		};
 		const r = await renderStage(stage, { baseDir: out, outDir: path.join(out, "duo"), frameRate: 10, log: () => {} });
 		expect(await probeDuration(r.outputPath)).toBeCloseTo(r.durationMs / 1000, 0);
 		const shot = (t: number) => {
-			const f = spawnSync("ffmpeg", ["-v", "error", "-ss", String(t), "-i", r.outputPath, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]);
+			const f = spawnSync("ffmpeg", [
+				"-v",
+				"error",
+				"-ss",
+				String(t),
+				"-i",
+				r.outputPath,
+				"-frames:v",
+				"1",
+				"-f",
+				"rawvideo",
+				"-pix_fmt",
+				"rgb24",
+				"-",
+			]);
 			return (x: number, y: number) => {
 				const i = (Math.round(y * 360) * 640 + Math.round(x * 640)) * 3;
 				return [...f.stdout.subarray(i, i + 3)];
@@ -142,7 +194,13 @@ describe.skipIf(!enabled || !render)("integration: 3D stage", () => {
 		const near = (got: number[], want: number[]) =>
 			got.forEach((v, i) => expect(Math.abs(v - want[i]), `${got} vs ${want}`).toBeLessThanOrEqual(14));
 		for (const id of ["wide", "tall"]) {
-			const m = r.marks.regions.find((x) => x.label === `${id}: click go`) as { start: number; x: number; y: number; w: number; h: number };
+			const m = r.marks.regions.find((x) => x.label === `${id}: click go`) as {
+				start: number;
+				x: number;
+				y: number;
+				w: number;
+				h: number;
+			};
 			// Right before the click the button is still blue, at the place marks.json says ...
 			const before = shot(m.start);
 			near(before(m.x + m.w * 0.8, m.y + m.h * 0.35), [0x5b, 0x5b, 0xd6]);
@@ -150,7 +208,9 @@ describe.skipIf(!enabled || !render)("integration: 3D stage", () => {
 			near(before(m.x + m.w * 0.5, m.y - m.h * 0.5), id === "wide" ? [0xf6, 0xf7, 0xfb] : [0xff, 0xf0, 0xd0]);
 			// Shortly after it has reacted.
 			const after = shot(m.start + 0.4);
-			const green = Array.from({ length: 64 * 36 }, (_, i) => after((i % 64) / 64, Math.floor(i / 64) / 36)).filter(([x, g, b]) => g > 120 && x < 60 && b < 110);
+			const green = Array.from({ length: 64 * 36 }, (_, i) => after((i % 64) / 64, Math.floor(i / 64) / 36)).filter(
+				([x, g, b]) => g > 120 && x < 60 && b < 110,
+			);
 			expect(green.length).toBeGreaterThan(5);
 		}
 		// The written stage.json renders again without recording.

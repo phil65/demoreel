@@ -185,7 +185,10 @@ export async function resolveMusicTrack(
 
 	if (config.provider === "elevenlabs") {
 		const model = config.model ?? "music_v2_5";
-		const key = sha256(JSON.stringify({ provider: "elevenlabs", model, prompt, instrumental, bucketedMs })).slice(0, 24);
+		const key = sha256(JSON.stringify({ provider: "elevenlabs", model, prompt, instrumental, bucketedMs })).slice(
+			0,
+			24,
+		);
 		const dest = path.join(cacheDir, `el-${key}.mp3`);
 		if (fs.existsSync(dest)) return { filePath: dest, cached: true, source: "elevenlabs" };
 
@@ -220,7 +223,8 @@ export async function resolveMusicTrack(
 
 	if (config.provider === "gemini") {
 		const model = config.model ?? (bucketedMs <= 35_000 ? "lyria-3-clip-preview" : "lyria-3.5");
-		const effectivePrompt = instrumental && !/\binstrumental\b/i.test(prompt) ? `${prompt}, instrumental only, no vocals` : prompt;
+		const effectivePrompt =
+			instrumental && !/\binstrumental\b/i.test(prompt) ? `${prompt}, instrumental only, no vocals` : prompt;
 		const key = sha256(JSON.stringify({ provider: "gemini", model, prompt: effectivePrompt })).slice(0, 24);
 		const cachedExisting = findCachedFile(cacheDir, `lyria-${key}`);
 		if (cachedExisting) return { filePath: cachedExisting, cached: true, source: "gemini" };
@@ -259,7 +263,9 @@ export async function resolveMusicTrack(
 		return { filePath: dest, cached: false, source: "gemini" };
 	}
 
-	throw new DemoreelError(`unsupported music provider: "${String(config.provider)}" (supported: ${MUSIC_PROVIDERS.join(", ")})`);
+	throw new DemoreelError(
+		`unsupported music provider: "${String(config.provider)}" (supported: ${MUSIC_PROVIDERS.join(", ")})`,
+	);
 }
 
 function findCachedFile(dir: string, stem: string): string | null {
@@ -357,7 +363,9 @@ export async function muxAudioTracks(
 		args.push("-i", entry.wavPath);
 		const idx = nextInputIdx++;
 		const label = `v${idx}`;
-		filterParts.push(`[${idx}:a]aresample=48000,aformat=channel_layouts=stereo,adelay=${entry.delayMs}|${entry.delayMs}[${label}]`);
+		filterParts.push(
+			`[${idx}:a]aresample=48000,aformat=channel_layouts=stereo,adelay=${entry.delayMs}|${entry.delayMs}[${label}]`,
+		);
 		voiceLabels.push(`[${label}]`);
 	}
 
@@ -365,7 +373,9 @@ export async function muxAudioTracks(
 		if (voiceLabels.length === 1) {
 			filterParts.push(`${voiceLabels[0]}anull[vout]`);
 		} else {
-			filterParts.push(`${voiceLabels.join("")}amix=inputs=${voiceLabels.length}:duration=longest:dropout_transition=0:normalize=0[vout]`);
+			filterParts.push(
+				`${voiceLabels.join("")}amix=inputs=${voiceLabels.length}:duration=longest:dropout_transition=0:normalize=0[vout]`,
+			);
 		}
 	}
 
@@ -376,12 +386,15 @@ export async function muxAudioTracks(
 			args.push("-ss", (m.startOffsetMs / 1000).toFixed(3));
 		}
 		args.push("-i", opts.musicPath);
-		const mIdx = nextInputIdx++;
+		const mIdx = nextInputIdx;
 
 		const durSec = Math.max(0.2, opts.outputDurationMs / 1000);
 		const baseVol = m.volume ?? (hasVoice ? 0.18 : 0.35);
 		const duck = m.duck ?? 0.3;
-		const voiceSpansSec: Array<[number, number]> = resolvedVoice.map((v) => [v.delayMs / 1000, (v.delayMs + v.cue.durationMs) / 1000]);
+		const voiceSpansSec: Array<[number, number]> = resolvedVoice.map((v) => [
+			v.delayMs / 1000,
+			(v.delayMs + v.cue.durationMs) / 1000,
+		]);
 		const volExpr = buildDuckingVolumeExpr(baseVol, duck, voiceSpansSec);
 
 		const fadeInSec = Math.min(durSec / 2, Math.max(0, (m.fadeInMs ?? 800) / 1000));

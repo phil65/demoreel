@@ -71,7 +71,10 @@ function readProject(projectPath: string) {
 }
 
 /** Resolves the project's screen video (absolute, or relative to the project file). */
-export function projectVideoPath(project: { media?: { screenVideoPath?: string }; videoPath?: string }, projectPath: string) {
+export function projectVideoPath(
+	project: { media?: { screenVideoPath?: string }; videoPath?: string },
+	projectPath: string,
+) {
 	const v = project.media?.screenVideoPath ?? project.videoPath;
 	if (!v) throw new DemoreelError(`${projectPath} has no media.screenVideoPath`);
 	const p = v.startsWith("file://") ? new URL(v).pathname : v;
@@ -118,7 +121,9 @@ export async function withRendererPage<T>(
 				if (opts.verbose) log(`  [pageerror] ${e.message}`);
 			});
 			await page.goto(`${server.url}/index.html`);
-			await page.waitForFunction(() => (window as unknown as { demoreelReady?: boolean }).demoreelReady, null, { timeout: 60_000 });
+			await page.waitForFunction(() => (window as unknown as { demoreelReady?: boolean }).demoreelReady, null, {
+				timeout: 60_000,
+			});
 			const readyAt = Date.now();
 			return { result: await fn(page, !gl.gpu), gpu: gl.gpu, readyAt };
 		} finally {
@@ -127,7 +132,10 @@ export async function withRendererPage<T>(
 	} catch (e) {
 		const msg = (e as Error).message ?? String(e);
 		if (/VideoEncoder|isConfigSupported|codec/i.test(msg) && !/upload/.test(msg)) {
-			throw new DemoreelError(`rendering failed in the browser: ${msg.split("\n")[0]}`, "try --no-gpu, or `demoreel doctor`");
+			throw new DemoreelError(
+				`rendering failed in the browser: ${msg.split("\n")[0]}`,
+				"try --no-gpu, or `demoreel doctor`",
+			);
 		}
 		throw e;
 	} finally {
@@ -159,12 +167,17 @@ export async function renderProject(opts: RenderOptions): Promise<RenderResult> 
 	let safeCursor = opts.cursor;
 	if (safeCursor?.size !== undefined && (safeCursor.size > 8 || safeCursor.size < 0.5)) {
 		const clamped = Math.min(8, Math.max(0.5, safeCursor.size));
-		preWarnings.push(`cursor.size=${safeCursor.size} is a scale multiplier (default 3, not pixels) — clamped to ${clamped}`);
+		preWarnings.push(
+			`cursor.size=${safeCursor.size} is a scale multiplier (default 3, not pixels) — clamped to ${clamped}`,
+		);
 		safeCursor = { ...safeCursor, size: clamped };
 	}
 	const { result, gpu, readyAt } = await withRendererPage({ ...opts, log, outputPath }, [serveMedia], (page) =>
 		page.evaluate(
-			(req) => (window as unknown as { demoreel: { render(r: unknown): Promise<Record<string, unknown>> } }).demoreel.render(req),
+			(req) =>
+				(window as unknown as { demoreel: { render(r: unknown): Promise<Record<string, unknown>> } }).demoreel.render(
+					req,
+				),
 			{
 				project,
 				cursorData,
@@ -207,8 +220,8 @@ export async function renderProject(opts: RenderOptions): Promise<RenderResult> 
 		overrideMusic || baseMusic ? { ...baseMusic, ...overrideMusic } : undefined;
 	const wantsMusic = Boolean(
 		effectiveMusic &&
-			effectiveMusic.enabled !== false &&
-			(effectiveMusic.src || (effectiveMusic.provider && effectiveMusic.prompt)),
+		effectiveMusic.enabled !== false &&
+		(effectiveMusic.src || (effectiveMusic.provider && effectiveMusic.prompt)),
 	);
 
 	if (voiceCues.length > 0 || wantsMusic) {

@@ -59,7 +59,10 @@ describe("deriveZoomRegions", () => {
 
 	it("merges nearby actions whose union still zooms", () => {
 		const regions = deriveZoomRegions(
-			[click(2000, { x: 400, y: 300, width: 200, height: 36 }), click(3000, { x: 400, y: 360, width: 200, height: 36 })],
+			[
+				click(2000, { x: 400, y: 300, width: 200, height: 36 }),
+				click(3000, { x: 400, y: 360, width: 200, height: 36 }),
+			],
 			vp,
 			10_000,
 			{},
@@ -83,7 +86,10 @@ describe("deriveZoomRegions", () => {
 
 	it("ends a zoom before a scroll or navigation", () => {
 		const regions = deriveZoomRegions(
-			[click(2000, { x: 900, y: 500, width: 120, height: 40 }), { kind: "scroll", startMs: 2400, arriveMs: 2400, endMs: 3000 }],
+			[
+				click(2000, { x: 900, y: 500, width: 120, height: 40 }),
+				{ kind: "scroll", startMs: 2400, arriveMs: 2400, endMs: 3000 },
+			],
 			vp,
 			10_000,
 			{},
@@ -112,7 +118,14 @@ describe("deriveZoomRegions", () => {
 	it("explicit scene.zoom() regions override automatic ones", () => {
 		const regions = deriveZoomRegions(
 			[
-				{ kind: "zoom", startMs: 1000, arriveMs: 1000, endMs: 4000, box: { x: 0, y: 0, width: 400, height: 200 }, zoom: { depth: 4 } },
+				{
+					kind: "zoom",
+					startMs: 1000,
+					arriveMs: 1000,
+					endMs: 4000,
+					box: { x: 0, y: 0, width: 400, height: 200 },
+					zoom: { depth: 4 },
+				},
 				click(2500, { x: 1500, y: 800, width: 100, height: 40 }),
 			],
 			vp,
@@ -129,7 +142,9 @@ describe("deriveZoomRegions", () => {
 	});
 
 	it("auto: false keeps only explicit zooms", () => {
-		const regions = deriveZoomRegions([click(2000, { x: 900, y: 500, width: 120, height: 40 })], vp, 10_000, { auto: false });
+		const regions = deriveZoomRegions([click(2000, { x: 900, y: 500, width: 120, height: 40 })], vp, 10_000, {
+			auto: false,
+		});
 		expect(regions).toEqual([]);
 	});
 
@@ -146,7 +161,13 @@ describe("deriveZoomRegions", () => {
 		const half = 0.5 / DEPTH_SCALES[r.depth];
 		expect(r.focus.cx).toBeCloseTo(layout.video.x + half, 3);
 		expect(r.focus.cy).toBeCloseTo(layout.video.y + half, 3);
-		const [free] = deriveZoomRegions([click(2000, { x: 0, y: 0, width: 40, height: 20 })], vp, 10_000, { clampToVideo: false }, layout);
+		const [free] = deriveZoomRegions(
+			[click(2000, { x: 0, y: 0, width: 40, height: 20 })],
+			vp,
+			10_000,
+			{ clampToVideo: false },
+			layout,
+		);
 		expect(free.focus.cx).toBeCloseTo(layout.video.x + (20 / 1920) * layout.video.w, 3);
 	});
 	it("normalizes fractional or out-of-range depths without producing NaN focus", () => {

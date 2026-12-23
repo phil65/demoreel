@@ -1,5 +1,5 @@
 /**
- * Access to the prebuilt OpenScreen bundles in `dist/` (built by `npm run build:renderer`
+ * Access to the prebuilt OpenScreen bundles in `dist/` (built by `bun run build:renderer`
  * from the vendored, unmodified OpenScreen sources):
  *
  * - `dist/renderer/`: static browser app running OpenScreen's VideoExporter (headless export)
@@ -29,7 +29,7 @@ export interface OpenScreenProjectApi {
 function missing(what: string): never {
 	throw new DemoreelError(
 		`demoreel's prebuilt OpenScreen bundle is missing (${what}).`,
-		"in a git checkout run `npm run build:renderer`; from npm, reinstall demoreel",
+		"in a git checkout run `bun run build:renderer`; from npm, reinstall demoreel",
 	);
 }
 

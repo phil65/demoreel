@@ -67,7 +67,13 @@ function isPoint(target: Target | Point): target is Point {
 }
 
 function isScrollDelta(target: Target | { by: number }): target is { by: number } {
-	return typeof target === "object" && target !== null && !isLocator(target) && "by" in target && typeof target.by === "number";
+	return (
+		typeof target === "object" &&
+		target !== null &&
+		!isLocator(target) &&
+		"by" in target &&
+		typeof target.by === "number"
+	);
 }
 
 function formatMatch(v: string | RegExp): string {
@@ -92,11 +98,18 @@ export function resolveTarget(page: Page, target: Target): Locator {
 		if (target.exact !== undefined) opts.exact = target.exact;
 		loc = Object.keys(opts).length > 0 ? page.getByRole(target.role, opts) : page.getByRole(target.role);
 	} else if ("label" in target) {
-		loc = target.exact !== undefined ? page.getByLabel(target.label, { exact: target.exact }) : page.getByLabel(target.label);
+		loc =
+			target.exact !== undefined
+				? page.getByLabel(target.label, { exact: target.exact })
+				: page.getByLabel(target.label);
 	} else if ("placeholder" in target) {
-		loc = target.exact !== undefined ? page.getByPlaceholder(target.placeholder, { exact: target.exact }) : page.getByPlaceholder(target.placeholder);
+		loc =
+			target.exact !== undefined
+				? page.getByPlaceholder(target.placeholder, { exact: target.exact })
+				: page.getByPlaceholder(target.placeholder);
 	} else if ("text" in target) {
-		loc = target.exact !== undefined ? page.getByText(target.text, { exact: target.exact }) : page.getByText(target.text);
+		loc =
+			target.exact !== undefined ? page.getByText(target.text, { exact: target.exact }) : page.getByText(target.text);
 	} else if ("testId" in target) {
 		loc = page.getByTestId(target.testId);
 	} else {
@@ -301,10 +314,7 @@ interface Inspected {
 }
 
 /** Applies a `data-demoreel-zoom` value to an action's zoom setting. */
-export function applyZoomAnchor(
-	zoom: boolean | ZoomHint,
-	anchor: { value: string } | undefined,
-): boolean | ZoomHint {
+export function applyZoomAnchor(zoom: boolean | ZoomHint, anchor: { value: string } | undefined): boolean | ZoomHint {
 	if (!anchor) return zoom;
 	const v = anchor.value.trim().toLowerCase();
 	if (v === "off" || v === "none" || v === "false") return false;
@@ -367,7 +377,8 @@ export class Scene {
 		this.voiceOutDir = opts.voiceOutDir ?? null;
 		this.clickRipple = opts.clickRipple
 			? {
-					color: (typeof opts.clickRipple === "object" ? opts.clickRipple.color : undefined) ?? "rgba(96, 165, 250, 0.9)",
+					color:
+						(typeof opts.clickRipple === "object" ? opts.clickRipple.color : undefined) ?? "rgba(96, 165, 250, 0.9)",
 					size: (typeof opts.clickRipple === "object" ? opts.clickRipple.size : undefined) ?? 36,
 					durationMs: (typeof opts.clickRipple === "object" ? opts.clickRipple.durationMs : undefined) ?? 380,
 				}
@@ -416,7 +427,9 @@ export class Scene {
 			await loc.waitFor({ state: "visible", timeout: 10_000 });
 		} catch (e) {
 			const name = target !== undefined ? describeTarget(target) : String(loc);
-			throw new Error(`target not visible on ${this.page.url()}: ${name} (${(e as Error).message.split("\n")[0]})`);
+			throw new Error(`target not visible on ${this.page.url()}: ${name} (${(e as Error).message.split("\n")[0]})`, {
+				cause: e,
+			});
 		}
 		const info = await loc.evaluate((el, attr) => {
 			const r = el.getBoundingClientRect();
@@ -425,14 +438,30 @@ export class Scene {
 			const cursor = getComputedStyle(el).cursor;
 			const tag = el.tagName.toLowerCase();
 			const editable =
-				tag === "textarea" || (tag === "input" && !/^(button|submit|checkbox|radio|range)$/i.test((el as HTMLInputElement).type)) || (el as HTMLElement).isContentEditable;
-			const clickable = tag === "a" || tag === "button" || el.getAttribute("role") === "button" || tag === "summary" || tag === "select" || tag === "label";
+				tag === "textarea" ||
+				(tag === "input" && !/^(button|submit|checkbox|radio|range)$/i.test((el as HTMLInputElement).type)) ||
+				(el as HTMLElement).isContentEditable;
+			const clickable =
+				tag === "a" ||
+				tag === "button" ||
+				el.getAttribute("role") === "button" ||
+				tag === "summary" ||
+				tag === "select" ||
+				tag === "label";
 			return {
 				box: { x: r.x, y: r.y, width: r.width, height: r.height },
-				kind: cursor === "pointer" || (cursor === "auto" && clickable) ? "pointer" : cursor === "text" || (cursor === "auto" && editable) ? "text" : "arrow",
+				kind:
+					cursor === "pointer" || (cursor === "auto" && clickable)
+						? "pointer"
+						: cursor === "text" || (cursor === "auto" && editable)
+							? "text"
+							: "arrow",
 				anchor:
 					anchorEl && ar
-						? { box: { x: ar.x, y: ar.y, width: ar.width, height: ar.height }, value: anchorEl.getAttribute(attr) ?? "" }
+						? {
+								box: { x: ar.x, y: ar.y, width: ar.width, height: ar.height },
+								value: anchorEl.getAttribute(attr) ?? "",
+							}
 						: undefined,
 			};
 		}, ZOOM_ATTRIBUTE);
@@ -440,7 +469,9 @@ export class Scene {
 	}
 
 	private inViewport(box: Box) {
-		return box.y >= 0 && box.y + box.height <= this.viewport.height && box.x >= 0 && box.x + box.width <= this.viewport.width;
+		return (
+			box.y >= 0 && box.y + box.height <= this.viewport.height && box.x >= 0 && box.x + box.width <= this.viewport.width
+		);
 	}
 
 	/** Scrolls the target into view (animated, recorded) if needed and returns its box. */
@@ -473,7 +504,9 @@ export class Scene {
 		await this.ensureRecording();
 		const from = { ...this.cursor };
 		const dist = Math.hypot(to.x - from.x, to.y - from.y);
-		const duration = this.fast ? 0 : travelDuration(dist, target ? Math.min(target.width, target.height) : 40, this.pacing.speed);
+		const duration = this.fast
+			? 0
+			: travelDuration(dist, target ? Math.min(target.width, target.height) : 40, this.pacing.speed);
 		if (duration > 0) {
 			const path = makePath(from, to, this.rand);
 			const t0 = performance.now();
@@ -857,7 +890,14 @@ export class Scene {
 		}
 		const { box, kind } = await this.prepare(target);
 		await this.travel(this.aimPoint(box), box, kind);
-		this.record({ kind: "move", startMs, arriveMs: this.now(), box, zoom: false, label: opts.label ?? describeTarget(target) });
+		this.record({
+			kind: "move",
+			startMs,
+			arriveMs: this.now(),
+			box,
+			zoom: false,
+			label: opts.label ?? describeTarget(target),
+		});
 	}
 
 	/**
@@ -869,7 +909,10 @@ export class Scene {
 		const { box } = await this.prepare(target);
 		const startMs = this.now();
 		const duration = this.ms(opts.duration ?? 2500);
-		const hint: ZoomHint = { ...(opts.depth ? { depth: opts.depth } : {}), ...(opts.context ? { context: opts.context } : {}) };
+		const hint: ZoomHint = {
+			...(opts.depth ? { depth: opts.depth } : {}),
+			...(opts.context ? { context: opts.context } : {}),
+		};
 		this.record({
 			kind: "zoom",
 			startMs,
@@ -888,7 +931,8 @@ export class Scene {
 		const { loc, box, anchor } = await this.prepare(target);
 		const startMs = this.now();
 		const duration = this.ms(opts.duration ?? 1800);
-		const dimAlpha = opts.dim === true ? 0.55 : typeof opts.dim === "number" ? Math.min(0.95, Math.max(0, opts.dim)) : 0;
+		const dimAlpha =
+			opts.dim === true ? 0.55 : typeof opts.dim === "number" ? Math.min(0.95, Math.max(0, opts.dim)) : 0;
 		await loc.evaluate(
 			(el, o) => {
 				// Lengths inside a zoomed page (cssZoom) are scaled, rects are not.
@@ -935,10 +979,13 @@ export class Scene {
 				requestAnimationFrame(() => {
 					d.style.opacity = "1";
 				});
-				setTimeout(() => {
-					d.style.opacity = "0";
-					setTimeout(() => d.remove(), 260);
-				}, Math.max(0, o.duration - 260));
+				setTimeout(
+					() => {
+						d.style.opacity = "0";
+						setTimeout(() => d.remove(), 260);
+					},
+					Math.max(0, o.duration - 260),
+				);
 			},
 			{ duration, color: opts.color ?? "#ffcc00", padding: opts.padding ?? 6, dimAlpha, badge: opts.badge ?? "" },
 		);
@@ -1170,7 +1217,11 @@ export class Scene {
 	 */
 	async say(text: string): Promise<VoiceCueHandle>;
 	async say(text: string, fn: (cue: VoiceCueHandle) => Promise<void> | void): Promise<VoiceCueHandle>;
-	async say(text: string, opts: SayOptions, fn?: (cue: VoiceCueHandle) => Promise<void> | void): Promise<VoiceCueHandle>;
+	async say(
+		text: string,
+		opts: SayOptions,
+		fn?: (cue: VoiceCueHandle) => Promise<void> | void,
+	): Promise<VoiceCueHandle>;
 	async say(
 		text: string,
 		optsOrFn?: SayOptions | ((cue: VoiceCueHandle) => Promise<void> | void),

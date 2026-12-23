@@ -1,7 +1,7 @@
 /**
  * The stage format: screens in 3D space plus a camera, as plain data. One schema for
  * `defineStage()`, `stage.json` files (`demoreel stage scene.json`), the scenario's `stage` option
- * and the MCP tool; `schema/stage.schema.json` is generated from it (`npm run schema`).
+ * and the MCP tool; `schema/stage.schema.json` is generated from it (`bun run schema`).
  */
 import { z } from "zod";
 import { DemoreelError } from "./env.ts";
@@ -33,10 +33,18 @@ const cue = z
 	.strictObject({
 		at: moment,
 		offset: offset.optional(),
-		focus: z.string().optional().describe('Screen to look at, or "all" (default: the screen of `at` / `target`, else "all").'),
+		focus: z
+			.string()
+			.optional()
+			.describe('Screen to look at, or "all" (default: the screen of `at` / `target`, else "all").'),
 		target: z.string().optional().describe("Label of a recorded action: look at the element it used."),
 		follow: z.boolean().optional().describe("Follow the recorded actions on the focused screen until the next cue."),
-		zoom: z.number().min(0.2).max(8).optional().describe("1 = the whole screen fits the picture (default; 1.8 with `target`)."),
+		zoom: z
+			.number()
+			.min(0.2)
+			.max(8)
+			.optional()
+			.describe("1 = the whole screen fits the picture (default; 1.8 with `target`)."),
 		yaw: z.number().min(-75).max(75).optional().describe("Camera angle in degrees; positive looks from the right."),
 		pitch: z.number().min(-20).max(75).optional().describe("Camera angle in degrees; positive looks from above."),
 	})
@@ -47,7 +55,10 @@ const camera = z
 	.describe('"auto" (default): opening shot, follow the recorded actions screen by screen, closing shot.');
 
 const device = {
-	frame: z.enum(DEVICE_FRAMES).optional().describe('Device around the screen (default "auto": phone if upright, else laptop).'),
+	frame: z
+		.enum(DEVICE_FRAMES)
+		.optional()
+		.describe('Device around the screen (default "auto": phone if upright, else laptop).'),
 	gloss: z.number().min(0).max(1).optional().describe("Glass reflection at flat viewing angles (default 0.5)."),
 	cursor: z.boolean().optional().describe("Draw the mouse cursor (default: yes, but not on phones)."),
 };
@@ -58,16 +69,26 @@ const screen = z.strictObject({
 		.min(1)
 		.describe("Scenario file (recorded first), demoreel output directory, video or image; relative to the stage file."),
 	...device,
-	startAt: moment.optional().describe('When the recording starts playing (default 0), e.g. 2200 or "laptop:add task" (once that action is done).'),
+	startAt: moment
+		.optional()
+		.describe(
+			'When the recording starts playing (default 0), e.g. 2200 or "laptop:add task" (once that action is done).',
+		),
 	startOffset: offset.optional().describe("Shift in ms relative to `startAt`."),
-	position: vec3.optional().describe("Where the device stands: [x, y, z], floor y = 0 (default: arranged automatically)."),
+	position: vec3
+		.optional()
+		.describe("Where the device stands: [x, y, z], floor y = 0 (default: arranged automatically)."),
 	yaw: z.number().optional().describe("Turns the device (degrees)."),
 	scale: z.number().min(0.1).max(5).optional(),
 });
 
 const music = z.union([
 	z.string(),
-	z.looseObject({ src: z.string().optional(), provider: z.enum(["elevenlabs", "gemini"]).optional(), prompt: z.string().optional() }),
+	z.looseObject({
+		src: z.string().optional(),
+		provider: z.enum(["elevenlabs", "gemini"]).optional(),
+		prompt: z.string().optional(),
+	}),
 ]);
 
 export const stageSchema = z.strictObject({
@@ -89,15 +110,29 @@ export const stageSchema = z.strictObject({
 		.describe("The screens, left to right."),
 	camera: camera.optional(),
 	captions: z
-		.array(z.strictObject({ text: z.string().min(1), at: moment, offset: offset.optional(), duration: z.number().min(100).optional() }))
+		.array(
+			z.strictObject({
+				text: z.string().min(1),
+				at: moment,
+				offset: offset.optional(),
+				duration: z.number().min(100).optional(),
+			}),
+		)
 		.optional()
 		.describe("Extra captions (the recordings' own captions are always shown)."),
 	durationMs: z.number().min(100).optional().describe("Length of the video (default: until the last recording ends)."),
-	music: music.optional().describe("Music bed: file, URL or config, as in a scenario (default: that of the first recording with one)."),
+	music: music
+		.optional()
+		.describe("Music bed: file, URL or config, as in a scenario (default: that of the first recording with one)."),
 });
 
 /** The `stage` option of a scenario: the same settings for its single screen. */
-export const scenarioStageSchema = z.strictObject({ size: stageSchema.shape.size, ...look, ...device, camera: camera.optional() });
+export const scenarioStageSchema = z.strictObject({
+	size: stageSchema.shape.size,
+	...look,
+	...device,
+	camera: camera.optional(),
+});
 
 export type StageSpec = z.infer<typeof stageSchema>;
 export type StageScreen = z.infer<typeof screen>;
@@ -126,7 +161,11 @@ export const SCENARIO_SCREEN = "screen";
 /** Expands a scenario's `stage` option (`true` = defaults) into a full stage. */
 export function scenarioStage(name: string, option: true | ScenarioStage, source = "."): StageSpec {
 	const { frame, gloss, cursor, ...rest } = option === true ? {} : parseScenarioStage(option);
-	const device = { ...(frame ? { frame } : {}), ...(gloss !== undefined ? { gloss } : {}), ...(cursor !== undefined ? { cursor } : {}) };
+	const device = {
+		...(frame ? { frame } : {}),
+		...(gloss !== undefined ? { gloss } : {}),
+		...(cursor !== undefined ? { cursor } : {}),
+	};
 	return { name, ...rest, screens: { [SCENARIO_SCREEN]: { source, ...device } } };
 }
 

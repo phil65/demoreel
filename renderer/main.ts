@@ -74,7 +74,12 @@ const api = {
 		});
 		const cursorData = req.cursorData;
 		const samples = cursorData?.samples ?? [];
-		const cursorTelemetry = samples.map((s) => ({ timeMs: s.timeMs, cx: s.cx, cy: s.cy, interactionType: s.interactionType }));
+		const cursorTelemetry = samples.map((s) => ({
+			timeMs: s.timeMs,
+			cx: s.cx,
+			cy: s.cy,
+			interactionType: s.interactionType,
+		}));
 		const cursorClickTimestamps = samples.filter((s) => s.interactionType === "click").map((s) => s.timeMs);
 		const c = req.cursor ?? {};
 		let lastPct = -1;

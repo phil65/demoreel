@@ -47,9 +47,7 @@ function makeFakeLocator(
 	return loc as unknown as Locator;
 }
 
-function makeFakePage(
-	locOpts?: Parameters<typeof makeFakeLocator>[1],
-): { page: Page; calls: Call[] } {
+function makeFakePage(locOpts?: Parameters<typeof makeFakeLocator>[1]): { page: Page; calls: Call[] } {
 	const calls: Call[] = [];
 	const loc = makeFakeLocator(calls, locOpts);
 	const record =

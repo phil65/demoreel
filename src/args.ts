@@ -18,12 +18,19 @@ export interface CommandSpec {
 	flags: Record<string, FlagSpec>;
 }
 
-const gpu: FlagSpec = { type: "boolean", description: "force GPU on/off (default: auto-detect, fall back to software)" };
+const gpu: FlagSpec = {
+	type: "boolean",
+	description: "force GPU on/off (default: auto-detect, fall back to software)",
+};
 const fps: FlagSpec = { type: "number", value: "N", description: "output frame rate (default 30)" };
 const quality: FlagSpec = { type: "string", value: "Q", description: "medium (720p) | good (1080p, default) | source" };
 const verbose: FlagSpec = { type: "boolean", alias: "v", description: "print browser console output" };
 const frames: FlagSpec = { type: "number", alias: "n", value: "N", description: "contact sheet tiles (default 12)" };
-const framesheet: FlagSpec = { type: "string", value: "MODE", description: "auto (default: use framesheet if found) | off" };
+const framesheet: FlagSpec = {
+	type: "string",
+	value: "MODE",
+	description: "auto (default: use framesheet if found) | off",
+};
 const gif: FlagSpec = { type: "boolean", description: "also export a palette-optimised GIF next to the MP4" };
 const sheet: FlagSpec = { type: "boolean", description: "write a contact sheet after rendering (default)" };
 const trimIdle: FlagSpec = { type: "boolean", description: "cut idle stretches (OpenScreen trim regions)" };
@@ -36,7 +43,10 @@ export const COMMANDS: Record<string, CommandSpec> = {
 		flags: {
 			out: { type: "string", alias: "o", value: "DIR", description: "output directory (default out/<name>)" },
 			render: { type: "boolean", description: "render the MP4 (default; --no-render to only record)" },
-			stage: { type: "boolean", description: "show the recording on a device in 3D (--no-stage: flat, even if the scenario sets one)" },
+			stage: {
+				type: "boolean",
+				description: "show the recording on a device in 3D (--no-stage: flat, even if the scenario sets one)",
+			},
 			gif,
 			sheet,
 			gpu,
@@ -45,13 +55,30 @@ export const COMMANDS: Record<string, CommandSpec> = {
 			"trim-idle": trimIdle,
 			speed: { type: "number", value: "X", description: "pacing speed multiplier (2 = twice as fast)" },
 			viewport: { type: "string", value: "WxH", description: "override the scenario viewport, e.g. 1280x720" },
-			state: { type: "string", value: "FILE", description: "Playwright storageState JSON (overrides scenario.storageState)" },
+			state: {
+				type: "string",
+				value: "FILE",
+				description: "Playwright storageState JSON (overrides scenario.storageState)",
+			},
 			"dry-run": { type: "boolean", description: "run the scenario fast without ffmpeg, recording, or writing files" },
-			"voice-provider": { type: "string", value: "NAME", description: "override voiceover TTS provider: edge (free) | openai | openrouter | elevenlabs | gemini | cartesia | deepgram" },
+			"voice-provider": {
+				type: "string",
+				value: "NAME",
+				description:
+					"override voiceover TTS provider: edge (free) | openai | openrouter | elevenlabs | gemini | cartesia | deepgram",
+			},
 			voice: { type: "string", value: "ID", description: "override voiceover voice ID" },
 			"no-voice": { type: "boolean", description: "skip voiceover TTS synthesis for this run" },
-			music: { type: "string", value: "PATH|URL", description: "background music bed (local audio file or HTTP(S) URL)" },
-			"music-provider": { type: "string", value: "NAME", description: "AI background music provider: elevenlabs | gemini (Lyria)" },
+			music: {
+				type: "string",
+				value: "PATH|URL",
+				description: "background music bed (local audio file or HTTP(S) URL)",
+			},
+			"music-provider": {
+				type: "string",
+				value: "NAME",
+				description: "AI background music provider: elevenlabs | gemini (Lyria)",
+			},
 			"music-prompt": { type: "string", value: "TEXT", description: "prompt for AI background music generation" },
 			"no-music": { type: "boolean", description: "disable background music for this run" },
 			headed: { type: "boolean", description: "show the browser while recording" },
@@ -66,8 +93,16 @@ export const COMMANDS: Record<string, CommandSpec> = {
 		positionals: { min: 1, max: 1 },
 		flags: {
 			out: { type: "string", alias: "o", value: "FILE", description: "output MP4 (default: next to the project)" },
-			music: { type: "string", value: "PATH|URL", description: "override background music bed (local audio file or HTTP(S) URL)" },
-			"music-provider": { type: "string", value: "NAME", description: "AI background music provider: elevenlabs | gemini (Lyria)" },
+			music: {
+				type: "string",
+				value: "PATH|URL",
+				description: "override background music bed (local audio file or HTTP(S) URL)",
+			},
+			"music-provider": {
+				type: "string",
+				value: "NAME",
+				description: "AI background music provider: elevenlabs | gemini (Lyria)",
+			},
 			"music-prompt": { type: "string", value: "TEXT", description: "prompt for AI background music generation" },
 			"no-music": { type: "boolean", description: "disable background music for this render" },
 			gpu,
@@ -81,8 +116,16 @@ export const COMMANDS: Record<string, CommandSpec> = {
 		description: "show recordings on devices in 3D space, filmed by a moving camera, and render the MP4",
 		positionals: { min: 1, max: 1 },
 		flags: {
-			out: { type: "string", alias: "o", value: "DIR", description: "output directory (default out/<name>; an output directory renders into itself)" },
-			record: { type: "boolean", description: "record scenario sources (default; --no-record reuses earlier recordings)" },
+			out: {
+				type: "string",
+				alias: "o",
+				value: "DIR",
+				description: "output directory (default out/<name>; an output directory renders into itself)",
+			},
+			record: {
+				type: "boolean",
+				description: "record scenario sources (default; --no-record reuses earlier recordings)",
+			},
 			frame: { type: "string", value: "KIND", description: "device of a single screen: auto | laptop | phone | none" },
 			background: { type: "string", value: "B", description: 'dark | light | "#rrggbb"' },
 			size: { type: "string", value: "WxH", description: "output size (default 1920x1080)" },
@@ -108,7 +151,11 @@ export const COMMANDS: Record<string, CommandSpec> = {
 			hold: { type: "number", value: "MS", description: "stay zoomed after an action" },
 			"auto-zoom": { type: "boolean", description: "automatic zooms (--no-auto-zoom: only scene.zoom())" },
 			"trim-idle": trimIdle,
-			"idle-options": { type: "string", value: "JSON", description: 'e.g. \'{"minMs":1500,"keepMs":800,"mode":"speed"}\'' },
+			"idle-options": {
+				type: "string",
+				value: "JSON",
+				description: 'e.g. \'{"minMs":1500,"keepMs":800,"mode":"speed"}\'',
+			},
 			"show-keys": { type: "boolean", description: "toggle keycap HUD overlays for scene.press() shortcuts" },
 			render: { type: "boolean", description: "render the MP4 afterwards" },
 			gpu,
@@ -165,7 +212,11 @@ export const COMMANDS: Record<string, CommandSpec> = {
 		flags: {
 			screenshot: { type: "string", value: "FILE", description: "also write a PNG screenshot of the page" },
 			state: { type: "string", value: "FILE", description: "Playwright storageState JSON (from `demoreel login`)" },
-			viewport: { type: "string", value: "WxH", description: "viewport (default 1280x800 for URLs, scenario viewport otherwise)" },
+			viewport: {
+				type: "string",
+				value: "WxH",
+				description: "viewport (default 1280x800 for URLs, scenario viewport otherwise)",
+			},
 			headed: { type: "boolean", description: "show the browser while inspecting" },
 		},
 	},

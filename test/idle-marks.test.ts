@@ -55,17 +55,43 @@ describe("idle detection", () => {
 });
 
 describe("framesheet marks", () => {
-	const schema = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "fixtures/framesheet-marks.schema.json"), "utf8"));
+	const schema = JSON.parse(
+		fs.readFileSync(path.join(import.meta.dirname, "fixtures/framesheet-marks.schema.json"), "utf8"),
+	);
 	const Ajv2020 = ((AjvModule as unknown as { default?: unknown }).default ?? AjvModule) as new (o: object) => {
 		compile(s: object): ((d: unknown) => boolean) & { errors?: unknown[] | null };
 	};
 	const validate = new Ajv2020({ strict: false }).compile(schema);
 	const layout = stageLayout(vp, { padding: 40, aspectRatio: "16:9" });
-	const zoomRegions: ZoomRegion[] = [{ id: "z", startMs: 1000, endMs: 3000, depth: 2, focus: { cx: 0.5, cy: 0.5 }, source: "auto" }];
+	const zoomRegions: ZoomRegion[] = [
+		{ id: "z", startMs: 1000, endMs: 3000, depth: 2, focus: { cx: 0.5, cy: 0.5 }, source: "auto" },
+	];
 	const actions: ActionRecord[] = [
-		{ kind: "click", startMs: 1000, arriveMs: 1500, endMs: 1600, box: { x: 900, y: 500, width: 120, height: 80 }, point: { x: 960, y: 540 }, label: "save" },
-		{ kind: "type", startMs: 4000, arriveMs: 4200, endMs: 5000, box: { x: 0, y: 0, width: 300, height: 40 }, point: { x: 10, y: 10 }, text: "hi" },
-		{ kind: "highlight", startMs: 6000, arriveMs: 6000, endMs: 7000, box: { x: 1800, y: 1000, width: 200, height: 200 } },
+		{
+			kind: "click",
+			startMs: 1000,
+			arriveMs: 1500,
+			endMs: 1600,
+			box: { x: 900, y: 500, width: 120, height: 80 },
+			point: { x: 960, y: 540 },
+			label: "save",
+		},
+		{
+			kind: "type",
+			startMs: 4000,
+			arriveMs: 4200,
+			endMs: 5000,
+			box: { x: 0, y: 0, width: 300, height: 40 },
+			point: { x: 10, y: 10 },
+			text: "hi",
+		},
+		{
+			kind: "highlight",
+			startMs: 6000,
+			arriveMs: 6000,
+			endMs: 7000,
+			box: { x: 1800, y: 1000, width: 200, height: 200 },
+		},
 	];
 	const marks = buildMarks({
 		viewport: vp,
@@ -87,7 +113,7 @@ describe("framesheet marks", () => {
 	it("maps targets through padding and the zoom camera", () => {
 		const target = marks.regions.find((r) => r.kind === "target" && r.label === "click save");
 		// centred element under a centred 1.5x zoom: stays centred, 1.5x the padded size
-		expect(target?.x! + target?.w! / 2).toBeCloseTo(0.5, 2);
+		expect(target!.x! + target!.w! / 2).toBeCloseTo(0.5, 2);
 		expect(target?.w).toBeCloseTo((120 / 1920) * 0.84 * 1.5, 3);
 		const click = marks.points.find((p) => p.kind === "click");
 		expect(click).toMatchObject({ x: 0.5, y: 0.5, t: 1.6 });
@@ -97,7 +123,7 @@ describe("framesheet marks", () => {
 
 	it("clips boxes to the frame and has caption spans with boxes", () => {
 		const hl = marks.regions.find((r) => r.kind === "highlight");
-		expect(hl?.x! + hl?.w!).toBeLessThanOrEqual(1);
+		expect(hl!.x! + hl!.w!).toBeLessThanOrEqual(1);
 		expect(marks.spans[0]).toMatchObject({ label: "Save it", kind: "caption", x: 0.15, y: 0.885, w: 0.7, h: 0.08 });
 		expect(marks.regions.find((r) => r.kind === "zoom")).toMatchObject({ start: 1, end: 3 });
 	});
@@ -110,7 +136,12 @@ describe("framesheet marks", () => {
 		expect(zoomProgress(r, 3500)).toBeGreaterThan(0);
 		expect(zoomProgress(r, 3500)).toBeLessThan(1);
 		expect(zoomProgress(r, 5000)).toBe(0);
-		expect(applyCamera({ x: 0.25, y: 0.25, w: 0.5, h: 0.5 }, zoomRegions, 2000)).toEqual({ x: 0.125, y: 0.125, w: 0.75, h: 0.75 });
+		expect(applyCamera({ x: 0.25, y: 0.25, w: 0.5, h: 0.5 }, zoomRegions, 2000)).toEqual({
+			x: 0.125,
+			y: 0.125,
+			w: 0.75,
+			h: 0.75,
+		});
 	});
 
 	it("trims idle stretches despite continuous rAF frames when ignoreFrames is enabled", () => {

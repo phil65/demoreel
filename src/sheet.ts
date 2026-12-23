@@ -14,7 +14,11 @@ export async function probeDuration(video: string) {
 }
 
 /** Extracts a single full-resolution PNG frame at `seconds` from a video via ffmpeg. */
-export async function extractFrame(video: string, seconds: number, outPng?: string): Promise<{ outPng: string; seconds: number; duration: number }> {
+export async function extractFrame(
+	video: string,
+	seconds: number,
+	outPng?: string,
+): Promise<{ outPng: string; seconds: number; duration: number }> {
 	const src = path.resolve(video);
 	const duration = await probeDuration(src);
 	const clamped = Math.max(0, Math.min(Number.isFinite(seconds) ? seconds : 0, Math.max(0, duration - 0.05)));
@@ -33,8 +37,26 @@ export async function contactSheet(video: string, outPng: string, n = 12, cols =
 	const fps = n / (duration * 0.985);
 	const stamp = `drawtext=text='%{pts\\:hms\\:${offset}}':x=8:y=8:fontsize=18:fontcolor=white:box=1:boxcolor=black@0.6:boxborderw=4`;
 	const filters = (withStamp: boolean) =>
-		[`fps=${fps.toFixed(6)}`, `scale=${width}:-2`, ...(withStamp ? [stamp] : []), `tile=${cols}x${rows}:padding=4:margin=4`].join(",");
-	const args = (vf: string) => ["-y", "-loglevel", "error", "-ss", offset, "-i", video, "-vf", vf, "-frames:v", "1", outPng];
+		[
+			`fps=${fps.toFixed(6)}`,
+			`scale=${width}:-2`,
+			...(withStamp ? [stamp] : []),
+			`tile=${cols}x${rows}:padding=4:margin=4`,
+		].join(",");
+	const args = (vf: string) => [
+		"-y",
+		"-loglevel",
+		"error",
+		"-ss",
+		offset,
+		"-i",
+		video,
+		"-vf",
+		vf,
+		"-frames:v",
+		"1",
+		outPng,
+	];
 	try {
 		await run(ffmpegBin(), args(filters(true)));
 	} catch (e) {
@@ -133,7 +155,9 @@ export async function reviewSheet(video: string, opts: SheetOptions): Promise<Sh
 				exitCode: r.code,
 			};
 		}
-		log(`  framesheet failed (exit ${r.code}): ${(r.err || r.out).trim().split("\n").slice(-3).join(" | ")}; using the ffmpeg sheet`);
+		log(
+			`  framesheet failed (exit ${r.code}): ${(r.err || r.out).trim().split("\n").slice(-3).join(" | ")}; using the ffmpeg sheet`,
+		);
 	}
 	const png = path.join(opts.outDir, `${path.basename(video).replace(/\.\w+$/, "")}.sheet.png`);
 	await contactSheet(video, png, n);

@@ -155,7 +155,8 @@ export function keycapAnnotations(actions: ActionRecord[], look: LookOptions = D
 		const r = keycapRect(position, text);
 		const nextStart = presses[i + 1]?.startMs;
 		const desiredEnd = a.startMs + (a.keyDurationMs ?? defaultDur);
-		const endMs = nextStart !== undefined ? Math.max(a.startMs + 250, Math.min(desiredEnd, nextStart - 60)) : desiredEnd;
+		const endMs =
+			nextStart !== undefined ? Math.max(a.startMs + 250, Math.min(desiredEnd, nextStart - 60)) : desiredEnd;
 		return {
 			id: `keycap-${i + 1}`,
 			startMs: Math.round(a.startMs),
@@ -262,7 +263,13 @@ const DEFAULT_BLUR_FREEHAND_POINTS = [
 /** Converts recorded `BlurAnnotation`s into OpenScreen `type: "blur"` regions (skipping DOM-blurred elements). */
 export function blurAnnotations(
 	blurs: BlurAnnotation[],
-	opts: { viewport: Viewport; layout: StageLayout; durationMs: number; zoomRegions?: ZoomRegion[]; startZIndex?: number },
+	opts: {
+		viewport: Viewport;
+		layout: StageLayout;
+		durationMs: number;
+		zoomRegions?: ZoomRegion[];
+		startZIndex?: number;
+	},
 ) {
 	const z0 = opts.startZIndex ?? 1;
 	const overlayBlurs = blurs.filter((b) => b.mode !== "dom");
@@ -318,7 +325,11 @@ export function blurAnnotations(
 }
 
 /** Places a directional arrow box just outside a target rect pointing toward it. */
-export function arrowRectForTarget(stage: { x: number; y: number; w: number; h: number }, dir: ArrowDirection, sizePct: number) {
+export function arrowRectForTarget(
+	stage: { x: number; y: number; w: number; h: number },
+	dir: ArrowDirection,
+	sizePct: number,
+) {
 	const tx = stage.x * 100;
 	const ty = stage.y * 100;
 	const tw = stage.w * 100;
@@ -470,14 +481,32 @@ export function buildProject(opts: BuildProjectOptions) {
 	const videoPath = path.resolve(opts.videoPath);
 	const viewport = opts.viewport ?? { width: 1920, height: 1080 };
 	const layout = stageLayout(viewport, look);
-	const durationMs = opts.durationMs ?? Math.max(1000, ...opts.captions.map((c) => c.endMs), ...(opts.actions ?? []).map((a) => a.endMs));
+	const durationMs =
+		opts.durationMs ??
+		Math.max(1000, ...opts.captions.map((c) => c.endMs), ...(opts.actions ?? []).map((a) => a.endMs));
 
 	let z = 1;
-	const blurs = blurAnnotations(opts.blurs ?? [], { viewport, layout, durationMs, zoomRegions: opts.zoomRegions, startZIndex: z });
+	const blurs = blurAnnotations(opts.blurs ?? [], {
+		viewport,
+		layout,
+		durationMs,
+		zoomRegions: opts.zoomRegions,
+		startZIndex: z,
+	});
 	z += blurs.length;
-	const images = imageAnnotations(opts.images ?? [], { durationMs, baseDir: opts.baseDir, watermark: look.watermark, startZIndex: z });
+	const images = imageAnnotations(opts.images ?? [], {
+		durationMs,
+		baseDir: opts.baseDir,
+		watermark: look.watermark,
+		startZIndex: z,
+	});
 	z += images.length;
-	const arrows = arrowAnnotations(opts.arrows ?? [], { viewport, layout, zoomRegions: opts.zoomRegions, startZIndex: z });
+	const arrows = arrowAnnotations(opts.arrows ?? [], {
+		viewport,
+		layout,
+		zoomRegions: opts.zoomRegions,
+		startZIndex: z,
+	});
 	z += arrows.length;
 	const captions = captionAnnotations(opts.captions, look, z);
 	z += captions.length;

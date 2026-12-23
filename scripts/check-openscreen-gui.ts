@@ -34,7 +34,9 @@ try {
 	await first.waitForLoadState("domcontentloaded");
 	await first.waitForTimeout(1500);
 	// switchToEditor closes the HUD window, so the evaluate may reject with "target closed".
-	await first.evaluate(() => (window as any).electronAPI.switchToEditor()).catch(() => {});
+	await first
+		.evaluate(() => (window as unknown as { electronAPI: { switchToEditor(): void } }).electronAPI.switchToEditor())
+		.catch(() => {});
 	let editor = app.windows().find((w) => w.url().includes("windowType=editor"));
 	for (let i = 0; !editor && i < 40; i++) {
 		await new Promise((r) => setTimeout(r, 250));
@@ -51,10 +53,18 @@ try {
 	else await editor.keyboard.press("Control+O");
 	await editor.waitForTimeout(5000);
 	await editor.screenshot({ path: path.join(outDir, "openscreen-gui-loaded.png") });
-	const toast = await editor.locator("[data-sonner-toast]").allInnerTexts().catch(() => []);
+	const toast = await editor
+		.locator("[data-sonner-toast]")
+		.allInnerTexts()
+		.catch(() => []);
 	const body = (await editor.locator("body").innerText()).slice(0, 1500);
-	fs.writeFileSync(path.join(outDir, "openscreen-gui-check.json"), JSON.stringify({ toast, body, logs: logs.slice(-60) }, null, 2));
-	console.log(JSON.stringify({ toast, logsTail: logs.filter((l) => /error|warn|project/i.test(l)).slice(-15) }, null, 2));
+	fs.writeFileSync(
+		path.join(outDir, "openscreen-gui-check.json"),
+		JSON.stringify({ toast, body, logs: logs.slice(-60) }, null, 2),
+	);
+	console.log(
+		JSON.stringify({ toast, logsTail: logs.filter((l) => /error|warn|project/i.test(l)).slice(-15) }, null, 2),
+	);
 } finally {
 	await app.close().catch(() => {});
 	fs.rmSync(home, { recursive: true, force: true });

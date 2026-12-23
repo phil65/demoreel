@@ -52,7 +52,13 @@ class VideoContent implements ScreenContent {
 	async init(screen: PlannedScreen, url: string, fps: number, platform: string) {
 		const info = await this.decoder.loadMetadata(url);
 		const { cursor, content } = screen;
-		const samples = screen.samples.map((s) => ({ assetId: null, visible: true, cursorType: "arrow", interactionType: "move", ...s }));
+		const samples = screen.samples.map((s) => ({
+			assetId: null,
+			visible: true,
+			cursorType: "arrow",
+			interactionType: "move",
+			...s,
+		}));
 		const renderer = new FrameRenderer({
 			...content,
 			videoWidth: info.width,
@@ -77,7 +83,12 @@ class VideoContent implements ScreenContent {
 			// Annotation strokes are sized for a 720 px high preview.
 			previewWidth: (720 * content.width) / content.height,
 			previewHeight: 720,
-			cursorTelemetry: samples.map((s) => ({ timeMs: s.timeMs, cx: s.cx, cy: s.cy, interactionType: s.interactionType })) as never,
+			cursorTelemetry: samples.map((s) => ({
+				timeMs: s.timeMs,
+				cx: s.cx,
+				cy: s.cy,
+				interactionType: s.interactionType,
+			})) as never,
 			cursorClickTimestamps: samples.filter((s) => s.interactionType === "click").map((s) => s.timeMs),
 			platform,
 		});
@@ -170,7 +181,11 @@ function directCopyWorks(): boolean {
 	const ctx = target.getContext("2d");
 	if (!gl || !ctx) return false;
 	let ok = true;
-	for (const [r, g, b] of [[1, 0, 0], [0, 0.6, 0.2], [0.2, 0.4, 1]]) {
+	for (const [r, g, b] of [
+		[1, 0, 0],
+		[0, 0.6, 0.2],
+		[0.2, 0.4, 1],
+	]) {
 		gl.clearColor(r, g, b, 1);
 		gl.clear(gl.COLOR_BUFFER_BIT);
 		ctx.clearRect(0, 0, size, size);
@@ -256,7 +271,14 @@ function buildDevice(p: Placement, texture: THREE.Texture, gloss: number): THREE
 	body.rotation.x = deg(-d.lean);
 	root.add(body);
 	const cy = d.chin + h / 2;
-	const put = (parent: THREE.Object3D, geometry: THREE.BufferGeometry, material: THREE.Material, x: number, y: number, z: number) => {
+	const put = (
+		parent: THREE.Object3D,
+		geometry: THREE.BufferGeometry,
+		material: THREE.Material,
+		x: number,
+		y: number,
+		z: number,
+	) => {
 		const mesh = new THREE.Mesh(geometry, material);
 		mesh.position.set(x, y, z);
 		parent.add(mesh);
@@ -273,11 +295,25 @@ function buildDevice(p: Placement, texture: THREE.Texture, gloss: number): THREE
 		base.rotation.x = -Math.PI / 2;
 		const key = 0.172;
 		const columns = Math.max(4, Math.floor((w - 0.4) / key));
-		put(root, new RoundedBoxGeometry(columns * key + 0.05, 0.012, 5 * key + 0.05, 3, 0.005), matte(0x08090c), 0, 0.078, 0.72);
-		const keys = new THREE.InstancedMesh(new RoundedBoxGeometry(key - 0.016, 0.014, key - 0.03, 2, 0.006), matte(0x1b1d24, 0.6), columns * 5);
+		put(
+			root,
+			new RoundedBoxGeometry(columns * key + 0.05, 0.012, 5 * key + 0.05, 3, 0.005),
+			matte(0x08090c),
+			0,
+			0.078,
+			0.72,
+		);
+		const keys = new THREE.InstancedMesh(
+			new RoundedBoxGeometry(key - 0.016, 0.014, key - 0.03, 2, 0.006),
+			matte(0x1b1d24, 0.6),
+			columns * 5,
+		);
 		const m = new THREE.Matrix4();
 		for (let i = 0; i < columns * 5; i++) {
-			keys.setMatrixAt(i, m.makeTranslation(((i % columns) - (columns - 1) / 2) * key, 0.088, 0.72 + (Math.floor(i / columns) - 2) * key));
+			keys.setMatrixAt(
+				i,
+				m.makeTranslation(((i % columns) - (columns - 1) / 2) * key, 0.088, 0.72 + (Math.floor(i / columns) - 2) * key),
+			);
 		}
 		root.add(keys);
 		put(root, new RoundedBoxGeometry(w * 0.36, 0.006, 0.72, 3, 0.003), metal(0x8b8e97, 0.42), 0, 0.08, 1.7);
@@ -311,12 +347,26 @@ interface Studio {
 
 function studioFor(background: string): Studio {
 	if (background === "dark") {
-		return { top: new THREE.Color(0x0b0d1a), horizon: new THREE.Color(0x232848), bottom: new THREE.Color(0x0a0c18), floor: new THREE.Color(0x12152a), shadow: 0.9, light: 0.55 };
+		return {
+			top: new THREE.Color(0x0b0d1a),
+			horizon: new THREE.Color(0x232848),
+			bottom: new THREE.Color(0x0a0c18),
+			floor: new THREE.Color(0x12152a),
+			shadow: 0.9,
+			light: 0.55,
+		};
 	}
 	const c = new THREE.Color(background === "light" ? 0xe9ebf2 : background);
 	const { l } = c.getHSL({ h: 0, s: 0, l: 0 });
 	const mix = (to: number, t: number) => c.clone().lerp(new THREE.Color(to), t);
-	return { top: mix(0x000000, 0.16), horizon: mix(0xffffff, 0.35), bottom: mix(0x000000, 0.12), floor: mix(0x000000, 0.06), shadow: 0.35 + 0.5 * (1 - l), light: 0.55 + 0.6 * l };
+	return {
+		top: mix(0x000000, 0.16),
+		horizon: mix(0xffffff, 0.35),
+		bottom: mix(0x000000, 0.12),
+		floor: mix(0x000000, 0.06),
+		shadow: 0.35 + 0.5 * (1 - l),
+		light: 0.55 + 0.6 * l,
+	};
 }
 
 function backdrop(s: Studio): THREE.Texture {
@@ -350,7 +400,13 @@ function softShadow(): THREE.Texture {
 
 /** Full-frame quad drawn behind or in front of the scene. */
 function quad(map: THREE.Texture, transparent = false) {
-	const material = new THREE.MeshBasicMaterial({ map, transparent, toneMapped: false, depthTest: false, depthWrite: false });
+	const material = new THREE.MeshBasicMaterial({
+		map,
+		transparent,
+		toneMapped: false,
+		depthTest: false,
+		depthWrite: false,
+	});
 	const scene = new THREE.Scene();
 	scene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material));
 	return scene;
@@ -423,7 +479,15 @@ class Mp4Writer {
 				this.error = e;
 			},
 		});
-		this.encoder.configure({ codec, width, height, bitrate, framerate: fps, latencyMode: "quality", bitrateMode: "variable" });
+		this.encoder.configure({
+			codec,
+			width,
+			height,
+			bitrate,
+			framerate: fps,
+			latencyMode: "quality",
+			bitrateMode: "variable",
+		});
 		this.flipped = new Uint8Array(width * height * 4);
 	}
 
@@ -434,7 +498,8 @@ class Mp4Writer {
 	/** `pixels`: bottom-up RGBA, as WebGL returns them. */
 	async add(pixels: Uint8Array) {
 		const row = this.width * 4;
-		for (let y = 0; y < this.height; y++) this.flipped.set(pixels.subarray(y * row, (y + 1) * row), (this.height - 1 - y) * row);
+		for (let y = 0; y < this.height; y++)
+			this.flipped.set(pixels.subarray(y * row, (y + 1) * row), (this.height - 1 - y) * row);
 		const frame = new VideoFrame(this.flipped, {
 			format: "RGBA",
 			codedWidth: this.width,
@@ -491,7 +556,9 @@ export async function renderStage({ plan, urls, software }: StageRequest) {
 		for (const screen of plan.screens) {
 			// The plan oversamples the content for sharpness; software rendering can't afford that.
 			const even = (v: number) => Math.max(2, Math.round((v * 0.6) / 2) * 2);
-			const size = software ? { width: even(screen.content.width), height: even(screen.content.height) } : screen.content;
+			const size = software
+				? { width: even(screen.content.width), height: even(screen.content.height) }
+				: screen.content;
 			const content = await loadContent({ ...screen, content: size }, urls[screen.id], fps, platform);
 			contents.push({ screen, content });
 			const t = content.texture;
@@ -516,7 +583,8 @@ export async function renderStage({ plan, urls, software }: StageRequest) {
 				transparent: true,
 				depthWrite: false,
 				uniforms: { color: { value: studio.floor }, veil: { value: 1 - plan.reflection } },
-				vertexShader: "varying vec2 p; void main() { p = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+				vertexShader:
+					"varying vec2 p; void main() { p = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
 				fragmentShader: `uniform vec3 color; uniform float veil; varying vec2 p;
 					void main() { gl_FragColor = vec4(color, veil * (1.0 - smoothstep(0.3, 1.0, length(p) / ${radius.toFixed(1)}))); \n#include <colorspace_fragment>\n }`,
 			}),
@@ -530,7 +598,13 @@ export async function renderStage({ plan, urls, software }: StageRequest) {
 			const depth = DEVICES[p.frame].depth;
 			const shadow = new THREE.Mesh(
 				new THREE.PlaneGeometry((p.width + 0.2) * 1.45 * p.scale, (depth ? depth * 1.5 : 0.55) * p.scale),
-				new THREE.MeshBasicMaterial({ map: shadowMap, transparent: true, opacity: studio.shadow * (depth ? 1 : 0.6), depthWrite: false, toneMapped: false }),
+				new THREE.MeshBasicMaterial({
+					map: shadowMap,
+					transparent: true,
+					opacity: studio.shadow * (depth ? 1 : 0.6),
+					depthWrite: false,
+					toneMapped: false,
+				}),
 			);
 			const holder = new THREE.Group();
 			shadow.rotation.x = -Math.PI / 2;

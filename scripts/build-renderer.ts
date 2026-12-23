@@ -97,9 +97,12 @@ for (const [name, dir] of [...bundled].sort(([a], [b]) => a.localeCompare(b))) {
 			? pkg.license
 			: (pkg.license?.type ?? (/^\s*MIT License/.test(text) ? "MIT" : "see file"));
 	if (licFile) fs.copyFileSync(path.join(dir, licFile), path.join(licDir, file));
-	else fs.writeFileSync(path.join(licDir, file), `${name} ${pkg.version}: ${license} (no licence file in the package)\n`);
+	else
+		fs.writeFileSync(path.join(licDir, file), `${name} ${pkg.version}: ${license} (no licence file in the package)\n`);
 	const repo = typeof pkg.repository === "string" ? pkg.repository : (pkg.repository?.url ?? "");
-	rows.push(`| ${name} | ${pkg.version} | ${license} | [licenses/${file}](licenses/${file}) | ${repo.replace(/^git\+/, "").replace(/\.git$/, "")} |`);
+	rows.push(
+		`| ${name} | ${pkg.version} | ${license} | [licenses/${file}](licenses/${file}) | ${repo.replace(/^git\+/, "").replace(/\.git$/, "")} |`,
+	);
 }
 fs.writeFileSync(
 	path.join(ROOT, "THIRD_PARTY_NOTICES.md"),

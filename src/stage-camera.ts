@@ -124,7 +124,11 @@ export function project(v: View, aspect: number, p: Vec3): { x: number; y: numbe
 	const rel = sub(p, v.target);
 	const depth = v.distance - dot(rel, a.back);
 	if (depth <= 0.01) return null;
-	return { x: 0.5 + dot(rel, a.right) / (depth * TAN * aspect) / 2, y: 0.5 - dot(rel, a.up) / (depth * TAN) / 2, depth };
+	return {
+		x: 0.5 + dot(rel, a.right) / (depth * TAN * aspect) / 2,
+		y: 0.5 - dot(rel, a.up) / (depth * TAN) / 2,
+		depth,
+	};
 }
 
 /** Looks at a group of points so that all of them fit with a margin (0.1 = 10 % free on each side). */
@@ -216,5 +220,5 @@ export function cameraPath(keys: CameraKey[], frames: number, fps: number, drift
 /** Output pixels per source pixel at a screen point (> 1: the recording is magnified). */
 export function magnification(v: View, at: Vec3, s: ScreenPlane, sourceWidth: number, outputHeight: number): number {
 	const depth = v.distance - dot(sub(at, v.target), axes(v.yaw, v.pitch).back);
-	return (outputHeight / (2 * TAN * Math.max(0.01, depth))) / (sourceWidth / s.width);
+	return outputHeight / (2 * TAN * Math.max(0.01, depth)) / (sourceWidth / s.width);
 }

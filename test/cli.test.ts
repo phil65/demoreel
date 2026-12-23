@@ -12,7 +12,11 @@ import { resolveInRoot } from "../src/server.ts";
 describe("parseArgs", () => {
 	it("parses commands, positionals and typed flags", () => {
 		const a = parseArgs(["run", "demo.ts", "--out", "o", "--fps=30", "--no-render", "-v"]);
-		expect(a).toMatchObject({ command: "run", positionals: ["demo.ts"], flags: { out: "o", fps: 30, render: false, verbose: true } });
+		expect(a).toMatchObject({
+			command: "run",
+			positionals: ["demo.ts"],
+			flags: { out: "o", fps: 30, render: false, verbose: true },
+		});
 	});
 	it("handles aliases and --flag=value booleans", () => {
 		expect(parseArgs(["sheet", "x.mp4", "-n", "8", "-o", "d"]).flags).toEqual({ frames: 8, out: "d" });
@@ -46,7 +50,17 @@ describe("parseArgs", () => {
 			flags: { state: "auth.json", viewport: "1440x900" },
 		});
 		expect(
-			parseArgs(["inspect", "https://app.test", "--screenshot", "out.png", "--state", "auth.json", "--viewport", "1280x800", "--headed"]),
+			parseArgs([
+				"inspect",
+				"https://app.test",
+				"--screenshot",
+				"out.png",
+				"--state",
+				"auth.json",
+				"--viewport",
+				"1280x800",
+				"--headed",
+			]),
 		).toMatchObject({
 			command: "inspect",
 			positionals: ["https://app.test"],
@@ -88,7 +102,10 @@ describe("init", () => {
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "demoreel-init-"));
 		try {
 			const files = initProject({ dir });
-			expect(files.map((f) => path.relative(dir, f))).toEqual(["demo.scenario.mts", path.join("demo-app", "index.html")]);
+			expect(files.map((f) => path.relative(dir, f))).toEqual([
+				"demo.scenario.mts",
+				path.join("demo-app", "index.html"),
+			]);
 			expect(fs.readFileSync(files[0], "utf8")).toContain('serve: "./demo-app"');
 			expect(() => initProject({ dir })).toThrow(/exists/);
 			const js = initProject({ dir, js: true, url: "https://example.com", name: "site" });

@@ -25,9 +25,7 @@ import type { Depth } from "./types.ts";
 import { formatDryRunVoiceSummary, formatVoiceSummary, lintVoiceCues, type VoiceConfig } from "./voice.ts";
 import type { ZoomOptions } from "./zoom.ts";
 
-type ToolContent =
-	| { type: "text"; text: string }
-	| { type: "image"; data: string; mimeType: "image/png" };
+type ToolContent = { type: "text"; text: string } | { type: "image"; data: string; mimeType: "image/png" };
 
 function pngBlock(filePath: string): ToolContent | null {
 	if (!fs.existsSync(filePath)) return null;
@@ -85,7 +83,12 @@ async function stageResult(
 ): Promise<ToolContent[]> {
 	const { marks, marksPath, outputPath, ...r } = await renderStage(spec, { ...opts, log: logStderr });
 	const gif = opts.gif ? await exportGif(outputPath) : undefined;
-	const sheet = await reviewSheet(outputPath, { outDir: r.outDir, marks: marksPath, frames: opts.frames, log: logStderr });
+	const sheet = await reviewSheet(outputPath, {
+		outDir: r.outDir,
+		marks: marksPath,
+		frames: opts.frames,
+		log: logStderr,
+	});
 	const camera = marks.regions.filter((m) => m.kind === "camera").map((m) => `${m.start}s ${m.label}`);
 	const summary = {
 		...extra,
@@ -121,7 +124,7 @@ export function createMcpServer() {
 			annotations: { readOnlyHint: true, openWorldHint: false },
 		},
 		async () => {
-			let chromium = "missing";
+			let chromium: string;
 			try {
 				const b = await launchChromium();
 				chromium = b.version();
@@ -178,7 +181,7 @@ export function createMcpServer() {
 			}
 			const isUrl = /^https?:\/\//i.test(target);
 			let aria = "";
-			let summary = "";
+			let summary: string;
 			const tmpPng = screenshot ? path.join(os.tmpdir(), `demoreel-inspect-${Date.now()}.png`) : null;
 			try {
 				if (isUrl) {
@@ -235,7 +238,10 @@ export function createMcpServer() {
 				scenarioPath: z.string().describe("Path to the scenario file (*.scenario.ts/.mts/.mjs)."),
 				viewport: z.string().optional().describe("Optional WxH viewport override."),
 				state: z.string().optional().describe("Optional Playwright storageState JSON file path."),
-				voiceProvider: z.enum(["edge", "openai", "openrouter", "elevenlabs", "gemini", "cartesia", "deepgram"]).optional().describe("Override voiceover TTS provider."),
+				voiceProvider: z
+					.enum(["edge", "openai", "openrouter", "elevenlabs", "gemini", "cartesia", "deepgram"])
+					.optional()
+					.describe("Override voiceover TTS provider."),
 				voice: z.string().optional().describe("Override voiceover voice ID."),
 				noVoice: z.boolean().optional().describe("Skip TTS synthesis during dry-run."),
 			}),
@@ -261,7 +267,10 @@ export function createMcpServer() {
 					overrides,
 					storageState: state,
 					onFailure: async (_err, page) => {
-						failureAria = await page.locator("body").ariaSnapshot().catch(() => "");
+						failureAria = await page
+							.locator("body")
+							.ariaSnapshot()
+							.catch(() => "");
 						await page.screenshot({ path: tmpPng }).catch(() => {});
 					},
 				});
@@ -277,7 +286,9 @@ export function createMcpServer() {
 					if (img) content.push(img);
 					return { isError: true, content };
 				}
-				lines.push(`dry-run "${scenario.name}": ${res.actions.length} actions ok (${(res.durationMs / 1000).toFixed(1)}s)`);
+				lines.push(
+					`dry-run "${scenario.name}": ${res.actions.length} actions ok (${(res.durationMs / 1000).toFixed(1)}s)`,
+				);
 				return { content: [{ type: "text", text: lines.join("\n") }] };
 			} finally {
 				if (fs.existsSync(tmpPng)) fs.rmSync(tmpPng, { force: true });
@@ -294,26 +305,45 @@ export function createMcpServer() {
 			inputSchema: z.object({
 				scenarioPath: z.string().describe("Path to the scenario file (*.scenario.ts/.mts/.mjs)."),
 				outDir: z.string().optional().describe("Output directory (default: out/<name>)."),
-				quality: z.enum(["medium", "good", "source"]).optional().default("good").describe("medium (720p), good (1080p, default), or source."),
+				quality: z
+					.enum(["medium", "good", "source"])
+					.optional()
+					.default("good")
+					.describe("medium (720p), good (1080p, default), or source."),
 				fps: z.number().int().min(10).max(60).optional().default(30).describe("Output frame rate (default 30)."),
 				speed: z.number().positive().optional().describe("Optional pacing speed multiplier."),
 				viewport: z.string().optional().describe("Optional WxH viewport override, e.g. '1280x720'."),
 				trimIdle: z.boolean().optional().describe("Cut idle stretches with OpenScreen trim regions."),
 				gif: z.boolean().optional().default(false).describe("Also export a palette-optimised GIF next to the MP4."),
-				frames: z.number().int().min(4).max(32).optional().default(12).describe("Number of contact-sheet tiles (default 12)."),
+				frames: z
+					.number()
+					.int()
+					.min(4)
+					.max(32)
+					.optional()
+					.default(12)
+					.describe("Number of contact-sheet tiles (default 12)."),
 				state: z.string().optional().describe("Optional Playwright storageState JSON file path."),
 				render: z.boolean().optional().default(true).describe("Render MP4 after recording (default true)."),
-				voiceProvider: z.enum(["edge", "openai", "openrouter", "elevenlabs", "gemini", "cartesia", "deepgram"]).optional().describe("Override voiceover TTS provider."),
+				voiceProvider: z
+					.enum(["edge", "openai", "openrouter", "elevenlabs", "gemini", "cartesia", "deepgram"])
+					.optional()
+					.describe("Override voiceover TTS provider."),
 				voice: z.string().optional().describe("Override voiceover voice ID."),
 				noVoice: z.boolean().optional().describe("Disable voiceover synthesis for this run."),
 				music: z.string().optional().describe("Background music file path or HTTP(S) URL."),
-				musicProvider: z.enum(["elevenlabs", "gemini"]).optional().describe("AI background music provider (ElevenLabs Music or Google Lyria)."),
+				musicProvider: z
+					.enum(["elevenlabs", "gemini"])
+					.optional()
+					.describe("AI background music provider (ElevenLabs Music or Google Lyria)."),
 				musicPrompt: z.string().optional().describe("Natural-language prompt for AI background music."),
 				noMusic: z.boolean().optional().describe("Disable background music for this run."),
 				stage: z
 					.boolean()
 					.optional()
-					.describe("Show the recording on a device in 3D space with a moving camera (false: flat, even if the scenario sets `stage`)."),
+					.describe(
+						"Show the recording on a device in 3D space with a moving camera (false: flat, even if the scenario sets `stage`).",
+					),
 			}),
 			annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
 		},
@@ -477,13 +507,30 @@ export function createMcpServer() {
 				"Renders one or more recordings on a laptop / phone / panel in a 3D studio with a moving camera, and returns the contact sheet. Pass `stage` (the scene as data) or `stagePath` (a stage.json, a run's output directory, or a video). Screens may point at scenario files (recorded first), output directories, videos or images. By default the camera follows the recorded actions. To change the scene without recording again, pass the output directory as `stagePath` after editing its stage.json, or set record: false.",
 			inputSchema: z.object({
 				stage: stageSchema.optional().describe("The scene. Relative `source` paths are resolved against `baseDir`."),
-				stagePath: z.string().optional().describe("Path to a stage file, a demoreel output directory or a video (instead of `stage`)."),
-				baseDir: z.string().optional().describe("Directory for relative sources of `stage` (default: working directory)."),
+				stagePath: z
+					.string()
+					.optional()
+					.describe("Path to a stage file, a demoreel output directory or a video (instead of `stage`)."),
+				baseDir: z
+					.string()
+					.optional()
+					.describe("Directory for relative sources of `stage` (default: working directory)."),
 				outDir: z.string().optional().describe("Output directory (default: out/<name>)."),
-				record: z.boolean().optional().default(true).describe("Record scenario sources; false reuses earlier recordings."),
+				record: z
+					.boolean()
+					.optional()
+					.default(true)
+					.describe("Record scenario sources; false reuses earlier recordings."),
 				state: z.string().optional().describe("Optional Playwright storageState JSON file path for recording."),
 				fps: z.number().int().min(10).max(60).optional().default(30),
-				frames: z.number().int().min(4).max(32).optional().default(12).describe("Number of contact-sheet tiles (default 12)."),
+				frames: z
+					.number()
+					.int()
+					.min(4)
+					.max(32)
+					.optional()
+					.default(12)
+					.describe("Number of contact-sheet tiles (default 12)."),
 			}),
 			annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
 		},
@@ -494,7 +541,12 @@ export function createMcpServer() {
 			}
 			const loaded = args.stagePath
 				? await loadStage(args.stagePath)
-				: { spec: parseStage(args.stage), baseDir: path.resolve(args.baseDir ?? "."), outDir: undefined, file: undefined };
+				: {
+						spec: parseStage(args.stage),
+						baseDir: path.resolve(args.baseDir ?? "."),
+						outDir: undefined,
+						file: undefined,
+					};
 			const content = await stageResult(loaded.spec, {
 				baseDir: loaded.baseDir,
 				file: loaded.file,
@@ -523,7 +575,10 @@ export function createMcpServer() {
 				holdMs: z.number().optional().describe("Hold zoom after action ends (ms)."),
 				autoZoom: z.boolean().optional().describe("Enable/disable automatic zooms (false = manual scene.zoom() only)."),
 				trimIdle: z.boolean().optional().describe("Enable/disable idle trimming."),
-				ignoreFrames: z.boolean().optional().describe("Ignore raw screencast frame bursts when trimming idle (useful for WebGL/rAF apps)."),
+				ignoreFrames: z
+					.boolean()
+					.optional()
+					.describe("Ignore raw screencast frame bursts when trimming idle (useful for WebGL/rAF apps)."),
 				showKeys: z.boolean().optional().describe("Toggle floating keycap HUD for scene.press() shortcuts."),
 				render: z.boolean().optional().default(true).describe("Re-render the MP4 and contact sheet (default true)."),
 				quality: z.enum(["medium", "good", "source"]).optional().default("good"),
@@ -560,7 +615,13 @@ export function createMcpServer() {
 			if (args.render && fs.existsSync(path.join(dir, "stage.json"))) {
 				const { spec, baseDir, file } = await loadStage(dir);
 				const onProgress = (p: number) => progress(p * 0.9, `Rendering ${Math.round(p)}%`);
-				content.push(...(await stageResult(spec, { baseDir, file, outDir: dir, frameRate: args.fps, frames: args.frames, onProgress }, summary)));
+				content.push(
+					...(await stageResult(
+						spec,
+						{ baseDir, file, outDir: dir, frameRate: args.fps, frames: args.frames, onProgress },
+						summary,
+					)),
+				);
 			} else if (args.render) {
 				const rendered = await renderProject({
 					projectPath: res.projectPath,
@@ -612,7 +673,11 @@ export function createMcpServer() {
 				const content: ToolContent[] = [
 					{
 						type: "text",
-						text: JSON.stringify({ videoPath, seconds: res.seconds, duration: res.duration, ...(outPath ? { outPath: res.outPng } : {}) }, null, 2),
+						text: JSON.stringify(
+							{ videoPath, seconds: res.seconds, duration: res.duration, ...(outPath ? { outPath: res.outPng } : {}) },
+							null,
+							2,
+						),
 					},
 				];
 				const img = pngBlock(res.outPng);
@@ -628,11 +693,19 @@ export function createMcpServer() {
 		"export_gif",
 		{
 			title: "Export a palette-optimised GIF",
-			description: "Converts a rendered MP4 (or demoreel output directory) into a looping two-pass palette-optimised GIF suitable for READMEs and docs.",
+			description:
+				"Converts a rendered MP4 (or demoreel output directory) into a looping two-pass palette-optimised GIF suitable for READMEs and docs.",
 			inputSchema: z.object({
 				target: z.string().describe("Path to an MP4 file or a demoreel output directory."),
 				outPath: z.string().optional().describe("Optional output GIF path (default: next to the MP4)."),
-				width: z.number().int().min(0).max(1920).optional().default(960).describe("Output width in px (default 960; 0 = source)."),
+				width: z
+					.number()
+					.int()
+					.min(0)
+					.max(1920)
+					.optional()
+					.default(960)
+					.describe("Output width in px (default 960; 0 = source)."),
 				fps: z.number().int().min(1).max(30).optional().default(12).describe("Output frame rate (default 12)."),
 			}),
 			annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },

@@ -179,7 +179,20 @@ describe("voice utilities", () => {
 		};
 		expect(chunkVoiceCaptions(shortCue)).toEqual([{ text: "Click deploy now.", startMs: 1000, endMs: 2200 }]);
 
-		const words = ["Open", "the", "settings", "drawer,", "paste", "your", "API", "key,", "and", "click", "Save", "now."];
+		const words = [
+			"Open",
+			"the",
+			"settings",
+			"drawer,",
+			"paste",
+			"your",
+			"API",
+			"key,",
+			"and",
+			"click",
+			"Save",
+			"now.",
+		];
 		const longCue: VoiceCue = {
 			id: "cue-02",
 			text: words.join(" "),
@@ -202,17 +215,12 @@ describe("Scene.say()", () => {
 		const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "demoreel-voice-test-"));
 		try {
 			let clockMs = 100;
-			const scene = new Scene(
-				{} as never,
-				{ width: 1280, height: 720 },
-				async () => ({ now: () => clockMs }),
-				{
-					fast: true,
-					voice: { captions: "burned" },
-					voiceSynthesizer: fakeSynthesizer(1200),
-					voiceOutDir: path.join(tmpDir, "voice"),
-				},
-			);
+			const scene = new Scene({} as never, { width: 1280, height: 720 }, async () => ({ now: () => clockMs }), {
+				fast: true,
+				voice: { captions: "burned" },
+				voiceSynthesizer: fakeSynthesizer(1200),
+				voiceOutDir: path.join(tmpDir, "voice"),
+			});
 
 			let callbackRan = false;
 			const h1 = await scene.say("Click Bracket now.", async (cue) => {
@@ -237,15 +245,10 @@ describe("Scene.say()", () => {
 	});
 
 	it("skips synthesis when voice.enabled is false but still runs callbacks", async () => {
-		const scene = new Scene(
-			{} as never,
-			{ width: 1280, height: 720 },
-			async () => ({ now: () => 0 }),
-			{
-				fast: true,
-				voice: { enabled: false },
-			},
-		);
+		const scene = new Scene({} as never, { width: 1280, height: 720 }, async () => ({ now: () => 0 }), {
+			fast: true,
+			voice: { enabled: false },
+		});
 		let ran = false;
 		await scene.say("Skipped narration", async () => {
 			ran = true;
@@ -264,8 +267,8 @@ describe("Scene.say()", () => {
 		expect(typeof localOpenAi.synthesize).toBe("function");
 
 		// Non-OpenAI providers with a custom baseUrl require an explicit apiKey (never send env key).
-		expect(() =>
-			createVoiceSynthesizer({ provider: "openrouter", baseUrl: "http://127.0.0.1:9999/v1" }),
-		).toThrow(/failed to initialise voice provider "openrouter"/);
+		expect(() => createVoiceSynthesizer({ provider: "openrouter", baseUrl: "http://127.0.0.1:9999/v1" })).toThrow(
+			/failed to initialise voice provider "openrouter"/,
+		);
 	});
 });

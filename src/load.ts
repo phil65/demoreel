@@ -50,7 +50,7 @@ export async function loadModule<T>(file: string, pick: (mod: Record<string, unk
 	const url = `${pathToFileURL(abs).href}?t=${mtime}-${Date.now()}`;
 	const versions = process.versions as Record<string, string | undefined>;
 	const native = !isTs(abs) || Boolean(versions.bun) || Boolean(versions.deno);
-	let firstError: unknown = null;
+	let firstError: unknown;
 	try {
 		return pick(await import(url));
 	} catch (e) {

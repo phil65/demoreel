@@ -228,7 +228,7 @@ export async function recordScenario(input: Scenario, opts: RecordOptions = {}):
 	fs.rmSync(framesDir, { recursive: true, force: true });
 
 	let recorder: ScreencastRecorder | null = null;
-	let scene: Scene | null = null;
+	let scene: Scene | null;
 	try {
 		scene = new Scene(
 			session.page,

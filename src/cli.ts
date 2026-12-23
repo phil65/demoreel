@@ -4,7 +4,16 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Page } from "playwright";
-import { COMMANDS, gpuMode, helpText, parseArgs, parseJsonFlag, parseSize, type ParsedArgs, UsageError } from "./args.ts";
+import {
+	COMMANDS,
+	gpuMode,
+	helpText,
+	parseArgs,
+	parseJsonFlag,
+	parseSize,
+	type ParsedArgs,
+	UsageError,
+} from "./args.ts";
 import { outputFiles, readTimeline, rezoom } from "./compose.ts";
 import { checkFfmpeg, DemoreelError, detectGpu, launchChromium } from "./env.ts";
 import { exportGif } from "./gif.ts";
@@ -18,7 +27,13 @@ import { extractFrame, findFramesheet, reviewSheet } from "./sheet.ts";
 import { loadStage, renderStage, type RenderStageOptions, type StageResult } from "./stage.ts";
 import { parseStage, type ScenarioStage, scenarioStage, type StageSpec } from "./stage-spec.ts";
 import type { ActionRecord } from "./types.ts";
-import { formatDryRunVoiceSummary, formatVoiceSummary, VOICE_PROVIDERS, type VoiceConfig, type VoiceProviderName } from "./voice.ts";
+import {
+	formatDryRunVoiceSummary,
+	formatVoiceSummary,
+	VOICE_PROVIDERS,
+	type VoiceConfig,
+	type VoiceProviderName,
+} from "./voice.ts";
 import type { ZoomOptions } from "./zoom.ts";
 
 const fmt = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
@@ -47,7 +62,12 @@ function printRender(r: Omit<RenderResult, "bitrate" | "totalMs">) {
 }
 
 function musicFlagOverride(flags: ParsedArgs["flags"], base?: MusicConfig): MusicConfig | undefined {
-	if (flags.music === undefined && flags["music-provider"] === undefined && flags["music-prompt"] === undefined && !flags["no-music"]) {
+	if (
+		flags.music === undefined &&
+		flags["music-provider"] === undefined &&
+		flags["music-prompt"] === undefined &&
+		!flags["no-music"]
+	) {
 		return undefined;
 	}
 	const m: MusicConfig = { ...base };
@@ -148,10 +168,14 @@ async function cmdRun({ positionals, flags }: ParsedArgs) {
 	log(
 		`  recorded ${fmt(result.durationMs)}, ${result.frameCount} frames @ ${result.frameSize.width}x${result.frameSize.height}, ` +
 			`${result.samples.length} cursor samples, ${result.actions.length} actions, ${timeline.zoomRegions.length} zoom regions` +
-			(timeline.trimRegions.length ? `, ${timeline.trimRegions.length} idle cuts (-> ${fmt(timeline.outputDurationMs)})` : ""),
+			(timeline.trimRegions.length
+				? `, ${timeline.trimRegions.length} idle cuts (-> ${fmt(timeline.outputDurationMs)})`
+				: ""),
 	);
 	const v = await validateProject(rec.projectPath);
-	log(`  OpenScreen validateProjectData: ${v.valid}${v.changedByNormalize.length ? `; normalised: ${v.changedByNormalize.join(", ")}` : ""}`);
+	log(
+		`  OpenScreen validateProjectData: ${v.valid}${v.changedByNormalize.length ? `; normalised: ${v.changedByNormalize.join(", ")}` : ""}`,
+	);
 	log(`  project:  ${rec.projectPath}`);
 	log(`  timeline: ${rec.timelinePath}`);
 	log(`  marks:    ${rec.marksPath}`);
@@ -166,7 +190,11 @@ async function cmdRun({ positionals, flags }: ParsedArgs) {
 	if (stage) {
 		const spec = scenarioStage(scenario.name, stage === true ? true : (stage as ScenarioStage));
 		if (flags.quality === "medium") spec.size ??= { width: 1280, height: 720 };
-		await stageAndReview(spec, { baseDir: out, outDir: out, ...(effectiveMusic ? { music: effectiveMusic } : {}) }, flags);
+		await stageAndReview(
+			spec,
+			{ baseDir: out, outDir: out, ...(effectiveMusic ? { music: effectiveMusic } : {}) },
+			flags,
+		);
 		return;
 	}
 	fs.rmSync(path.join(out, "stage.json"), { force: true }); // of an earlier run with a stage
@@ -196,12 +224,18 @@ async function cmdRun({ positionals, flags }: ParsedArgs) {
 	log(`  contact sheet (${sheet.tool}): ${sheet.sheet}`);
 	if (sheet.summary) console.log(sheet.summary);
 	if (timeline.voiceCues?.length) {
-		console.log(formatVoiceSummary(timeline.voiceCues, timeline.outputDurationMs, timeline.trimRegions, timeline.speedRegions));
+		console.log(
+			formatVoiceSummary(timeline.voiceCues, timeline.outputDurationMs, timeline.trimRegions, timeline.speedRegions),
+		);
 	}
 }
 
 /** Renders a stage, then GIF and contact sheet as asked. */
-async function stageAndReview(spec: StageSpec, opts: RenderStageOptions, flags: ParsedArgs["flags"]): Promise<StageResult> {
+async function stageAndReview(
+	spec: StageSpec,
+	opts: RenderStageOptions,
+	flags: ParsedArgs["flags"],
+): Promise<StageResult> {
 	const { gpu, frameRate, verbose } = renderFlags(flags);
 	const r = await renderStage(spec, { gpu, frameRate, verbose, log, onProgress: progressPrinter(true), ...opts });
 	printRender(r);
@@ -227,7 +261,8 @@ async function cmdStage({ positionals, flags }: ParsedArgs) {
 	const { spec, baseDir, outDir, file } = await loadStage(positionals[0]);
 	const ids = Object.keys(spec.screens);
 	if (flags.frame !== undefined) {
-		if (ids.length > 1) throw new UsageError("--frame is for a single screen; set `frame` per screen in the stage file");
+		if (ids.length > 1)
+			throw new UsageError("--frame is for a single screen; set `frame` per screen in the stage file");
 		spec.screens[ids[0]].frame = String(flags.frame) as StageSpec["screens"][string]["frame"];
 	}
 	if (flags.background !== undefined) spec.background = String(flags.background);
@@ -278,7 +313,9 @@ async function cmdRezoom({ positionals, flags }: ParsedArgs) {
 	log(
 		`rezoomed ${t.scenario}: ${t.zoomRegions.length} zoom regions, ${t.trimRegions.length} trims, ${t.speedRegions.length} speed regions; output ${fmt(t.outputDurationMs)}`,
 	);
-	console.log(JSON.stringify({ zoomRegions: t.zoomRegions, trimRegions: t.trimRegions, speedRegions: t.speedRegions }, null, 1));
+	console.log(
+		JSON.stringify({ zoomRegions: t.zoomRegions, trimRegions: t.trimRegions, speedRegions: t.speedRegions }, null, 1),
+	);
 	if (flags.render && fs.existsSync(path.join(dir, "stage.json"))) {
 		const { spec, baseDir, file } = await loadStage(dir);
 		await stageAndReview(spec, { baseDir, file, outDir: dir }, { ...flags, sheet: false });
@@ -299,7 +336,10 @@ async function cmdValidate({ positionals, flags }: ParsedArgs) {
 	if (flags.json) console.log(JSON.stringify(v, null, 2));
 	else {
 		console.log(`valid: ${v.valid}`);
-		if (v.valid) console.log(`changed by normalizeProjectEditor: ${v.changedByNormalize.length ? v.changedByNormalize.join(", ") : "(nothing)"}`);
+		if (v.valid)
+			console.log(
+				`changed by normalizeProjectEditor: ${v.changedByNormalize.length ? v.changedByNormalize.join(", ") : "(nothing)"}`,
+			);
 		if (v.valid) console.log(`media: ${JSON.stringify(v.media)}`);
 	}
 	if (!v.valid) process.exitCode = 1;
@@ -313,7 +353,8 @@ async function cmdSheet({ positionals, flags }: ParsedArgs) {
 		marks ??= files.marks;
 		target = files.video;
 	}
-	if (!fs.existsSync(target)) throw new DemoreelError(`video not found: ${target}`, "render it first: demoreel render <project>");
+	if (!fs.existsSync(target))
+		throw new DemoreelError(`video not found: ${target}`, "render it first: demoreel render <project>");
 	marks ??= path.join(path.dirname(target), "marks.json");
 	const sheet = await reviewSheet(target, {
 		outDir: flags.out ? path.resolve(String(flags.out)) : path.dirname(target),
@@ -340,7 +381,8 @@ async function cmdGif({ positionals, flags }: ParsedArgs) {
 	if (fs.existsSync(target) && fs.statSync(target).isDirectory()) {
 		target = outputFiles(target).video;
 	}
-	if (!fs.existsSync(target)) throw new DemoreelError(`video not found: ${target}`, "render it first: demoreel render <project>");
+	if (!fs.existsSync(target))
+		throw new DemoreelError(`video not found: ${target}`, "render it first: demoreel render <project>");
 	const g = await exportGif(target, flags.out ? path.resolve(String(flags.out)) : undefined, {
 		fps: flags.fps !== undefined ? Number(flags.fps) : undefined,
 		width: flags.width !== undefined ? Number(flags.width) : undefined,
@@ -354,9 +396,11 @@ async function cmdFrame({ positionals, flags }: ParsedArgs) {
 	if (fs.existsSync(target) && fs.statSync(target).isDirectory()) {
 		target = outputFiles(target).video;
 	}
-	if (!fs.existsSync(target)) throw new DemoreelError(`video not found: ${target}`, "render it first: demoreel render <project>");
+	if (!fs.existsSync(target))
+		throw new DemoreelError(`video not found: ${target}`, "render it first: demoreel render <project>");
 	const seconds = Number(positionals[1]);
-	if (!Number.isFinite(seconds) || seconds < 0) throw new UsageError(`invalid timestamp: ${positionals[1]} (expected seconds >= 0)`);
+	if (!Number.isFinite(seconds) || seconds < 0)
+		throw new UsageError(`invalid timestamp: ${positionals[1]} (expected seconds >= 0)`);
 	const f = await extractFrame(target, seconds, flags.out ? path.resolve(String(flags.out)) : undefined);
 	log(`frame @ ${f.seconds.toFixed(2)}s / ${f.duration.toFixed(2)}s -> ${f.outPng}`);
 	console.log(f.outPng);
@@ -541,7 +585,9 @@ async function cmdDoctor() {
 			log(`  FAIL  ${name}: ${(e as Error).message}`);
 		}
 	};
-	log(`demoreel ${version()} on ${process.versions.bun ? `bun ${process.versions.bun}` : `node ${process.version}`} (${process.platform})`);
+	log(
+		`demoreel ${version()} on ${process.versions.bun ? `bun ${process.versions.bun}` : `node ${process.version}`} (${process.platform})`,
+	);
 	await check("chromium", async () => {
 		const b = await launchChromium();
 		const v = b.version();
@@ -558,7 +604,9 @@ async function cmdDoctor() {
 		return `${g.gpu ? "hardware" : "software only (renders will be slow)"}: ${g.renderer}`;
 	});
 	const fsCmd = findFramesheet();
-	log(`  ${fsCmd ? "ok  " : "info"}  framesheet: ${fsCmd ? `${fsCmd.cmd} ${fsCmd.args.join(" ")}`.trim() : "not found (sheets fall back to ffmpeg; `uv tool install framesheet` or `npm i -D framesheet`)"}`);
+	log(
+		`  ${fsCmd ? "ok  " : "info"}  framesheet: ${fsCmd ? `${fsCmd.cmd} ${fsCmd.args.join(" ")}`.trim() : "not found (sheets fall back to ffmpeg; `uv tool install framesheet` or `npm i -D framesheet`)"}`,
+	);
 	if (!ok) process.exitCode = 1;
 }
 

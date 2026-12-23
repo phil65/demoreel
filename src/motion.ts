@@ -57,4 +57,5 @@ export function makePath(from: Point, to: Point, rand: () => number) {
 	};
 }
 
-export const sleep = (ms: number): Promise<void> => (ms <= 0 ? Promise.resolve() : new Promise((r) => setTimeout(r, ms)));
+export const sleep = (ms: number): Promise<void> =>
+	ms <= 0 ? Promise.resolve() : new Promise((r) => setTimeout(r, ms));

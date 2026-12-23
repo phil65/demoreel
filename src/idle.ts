@@ -19,7 +19,13 @@ export interface IdleOptions {
 	ignoreFrames?: boolean;
 }
 
-export const DEFAULT_IDLE_OPTIONS: IdleOptions = { minMs: 1200, keepMs: 600, mode: "trim", speed: 3, ignoreFrames: false };
+export const DEFAULT_IDLE_OPTIONS: IdleOptions = {
+	minMs: 1200,
+	keepMs: 600,
+	mode: "trim",
+	speed: 3,
+	ignoreFrames: false,
+};
 
 /** OpenScreen zoom envelope (constants.ts TRANSITION_WINDOW_MS / ZOOM_IN_TRANSITION_WINDOW_MS). */
 const ZOOM_IN_BEFORE_MS = 1022;
@@ -79,7 +85,11 @@ export function busyIntervals(input: IdleInput, opts: { ignoreFrames?: boolean }
 }
 
 /** Idle stretches (complement of the busy intervals) longer than `minMs`. */
-export function idleIntervals(input: IdleInput, minMs = DEFAULT_IDLE_OPTIONS.minMs, opts: { ignoreFrames?: boolean } = {}): Interval[] {
+export function idleIntervals(
+	input: IdleInput,
+	minMs = DEFAULT_IDLE_OPTIONS.minMs,
+	opts: { ignoreFrames?: boolean } = {},
+): Interval[] {
 	const busy = busyIntervals(input, opts);
 	const out: Interval[] = [];
 	let cursor = 0;
@@ -99,7 +109,10 @@ export function deriveIdleRegions(
 	const half = opts.keepMs / 2;
 	const cuts = idleIntervals(input, Math.max(opts.minMs, opts.keepMs + 100), { ignoreFrames: opts.ignoreFrames })
 		// keep the final hold (zoom-out, last frame) a bit longer than other stretches
-		.map(([a, b]) => [Math.round(a + half), Math.round(b - (b >= input.durationMs ? Math.max(half, 900) : half))] as Interval)
+		.map(
+			([a, b]) =>
+				[Math.round(a + half), Math.round(b - (b >= input.durationMs ? Math.max(half, 900) : half))] as Interval,
+		)
 		.filter(([a, b]) => b - a >= 100);
 	if (opts.mode === "speed") {
 		const speed = Math.round(Math.min(16, Math.max(0.1, opts.speed)) * 100) / 100;
