@@ -74,17 +74,17 @@
     "mediabunny": "^1.66.8",
     "motion": "^15.0.3",
     "pixi-filters": "^6.1.5",
-    "pixi.js": "^8.23.0",
-    "playwright": "^1.66.0",
+    "pixi.js": "^8.24.0",
+    "playwright": "^1.66.1",
     "three": "^0.187.0",
-    "typescript": "^7.0.2",
-    "vite": "^8.4.4",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5",
     "vitest": "^5.1.2",
     "web-demuxer": "^4.0.0"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "^2.5.0",
-    "@phil65/anyvoice": "^0.5.1",
+    "@phil65/anyvoice": "^0.5.2",
     "zod": "^4.6.7"
   }
 }
