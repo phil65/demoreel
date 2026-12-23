@@ -19,27 +19,29 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: [22, 24]
+        node: [22, 24, 26]
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@v7.0.1
+      - uses: oven-sh/setup-bun@v2.2.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: ${{ matrix.node }}
-          cache: npm
       - name: Install ffmpeg
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
-      - run: npm ci
+      - run: bun install --frozen-lockfile
+      - run: bun run fmt:check
+      - run: bun run lint
       - name: Install Chromium
-        run: npx playwright install --with-deps chromium
+        run: bunx playwright install --with-deps chromium
       - name: Build (renderer bundle + library)
-        run: npm run build
-      - run: npm run typecheck
+        run: bun run build
+      - run: bun run typecheck
       - name: Unit tests
-        run: npm test
+        run: bun run test
       - name: Doctor
         run: node dist/cli.js doctor
       - name: Integration test (record + software render, 640x360)
-        run: npm run test:integration
+        run: bun run test:integration
       - name: npm pack --dry-run
         run: npm pack --dry-run --ignore-scripts
       - name: Tarball smoke test (install packed tarball, run + short render)
@@ -50,17 +52,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@v7.0.1
+      - uses: oven-sh/setup-bun@v2.2.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: 24
-          cache: npm
-      - uses: oven-sh/setup-bun@v2
       - name: Install ffmpeg
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
-      - run: npm ci
-      - run: npx playwright install --with-deps chromium
-      - run: npm run build
+      - run: bun install --frozen-lockfile
+      - run: bunx playwright install --with-deps chromium
+      - run: bun run build
       - name: Record a TypeScript scenario under Bun (no render)
         run: bun dist/cli.js run test/fixtures/tiny.scenario.ts --out out/bun --no-render
       - name: Validate under Bun
@@ -71,14 +72,14 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@v7.0.1
+      - uses: oven-sh/setup-bun@v2.2.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: 24
-          cache: npm
-      - run: npm ci
+      - run: bun install --frozen-lockfile
       - name: Build (renderer bundle + library)
-        run: npm run build
-      - run: npm run typecheck
+        run: bun run build
+      - run: bun run typecheck
       - name: Unit tests
-        run: npm test
+        run: bun run test

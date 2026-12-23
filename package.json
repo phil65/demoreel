@@ -24,7 +24,7 @@
   "homepage": "https://github.com/phil65/demoreel#readme",
   "bugs": "https://github.com/phil65/demoreel/issues",
   "engines": {
-    "node": ">=20.11"
+    "node": ">=22"
   },
   "exports": {
     ".": {
@@ -49,26 +49,29 @@
   ],
   "sideEffects": false,
   "scripts": {
-    "build": "npm run build:renderer && npm run build:lib",
+    "build": "bun run build:renderer && bun run build:lib",
     "build:renderer": "node scripts/build-renderer.ts",
     "build:lib": "node scripts/build-lib.ts",
     "schema": "node scripts/build-schema.ts",
-    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "typecheck": "bun check --no-script",
+    "lint": "bun lint --no-script --max-warnings=0 src test renderer/*.ts scripts eval/run.ts",
+    "fmt": "bun fmt --no-script src test renderer/*.ts scripts eval/run.ts --ignore-pattern '**/*.json'",
+    "fmt:check": "bun fmt --no-script --check src test renderer/*.ts scripts eval/run.ts --ignore-pattern '**/*.json'",
     "test": "vitest run",
     "test:integration": "DEMOREEL_INTEGRATION=1 vitest run test/integration.test.ts",
     "eval": "node eval/run.ts",
     "demo:local": "node dist/cli.js run examples/local-demo.ts --out out/local",
     "vendor": "node scripts/vendor-openscreen.ts",
     "version": "node -e 'const fs=require(\"node:fs\"),v=JSON.parse(fs.readFileSync(\"package.json\",\"utf8\")).version,s=JSON.parse(fs.readFileSync(\"server.json\",\"utf8\"));s.version=v;s.packages[0].version=v;fs.writeFileSync(\"server.json\",JSON.stringify(s,null,2)+\"\\n\")' && git add server.json",
-    "prepack": "npm run build"
+    "prepack": "bun run build"
   },
   "peerDependencies": {
     "playwright": ">=1.49.0"
   },
   "devDependencies": {
-    "@modelcontextprotocol/client": "^2.5.0",
+    "@modelcontextprotocol/client": "^2.6.0",
     "@types/node": "^26.6.12",
-    "@types/three": "^0.187.0",
+    "@types/three": "^0.188.0",
     "ajv": "^8.20.0",
     "gif.js": "^0.2.0",
     "mediabunny": "^1.66.8",
@@ -76,14 +79,14 @@
     "pixi-filters": "^6.1.5",
     "pixi.js": "^8.24.0",
     "playwright": "^1.66.1",
-    "three": "^0.187.0",
+    "three": "^0.188.0",
     "typescript": "^7.1.2",
     "vite": "^8.4.5",
     "vitest": "^5.1.2",
-    "web-demuxer": "^4.0.0"
+    "web-demuxer": "^4.1.0"
   },
   "dependencies": {
-    "@modelcontextprotocol/server": "^2.5.0",
+    "@modelcontextprotocol/server": "^2.6.0",
     "@phil65/anyvoice": "^0.5.2",
     "zod": "^4.6.7"
   }

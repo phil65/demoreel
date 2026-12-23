@@ -46,7 +46,7 @@ sudo apt install ffmpeg              # macOS: brew install ffmpeg
 npx @phil65/demoreel doctor                  # checks Chromium, ffmpeg, GPU, framesheet
 ```
 
-- Node >= 20.11 or Bun. TypeScript scenarios run natively on Bun and Node >= 22.18
+- Node >= 22 or Bun. TypeScript scenarios run natively on Bun and Node >= 22.18
   (type stripping; erasable syntax only). On older Node install `tsx` or `jiti` next to
   the scenario (demoreel picks them up) or write the scenario as `.mjs`. In a package
   without `"type": "module"`, name TypeScript scenarios `*.mts`.

@@ -15,7 +15,7 @@ are listed in `vendor/openscreen/VENDORED.md` in the demoreel repository.
 | package | version | license | text | source |
 | --- | --- | --- | --- | --- |
 | colord | 2.14.1 | MIT | [licenses/colord.txt](licenses/colord.txt) | https://github.com/omgovich/colord |
-| earcut | 3.2.4 | ISC | [licenses/earcut.txt](licenses/earcut.txt) | git://github.com/mapbox/earcut |
+| earcut | 3.3.0 | ISC | [licenses/earcut.txt](licenses/earcut.txt) | git://github.com/mapbox/earcut |
 | eventemitter3 | 5.0.4 | MIT | [licenses/eventemitter3.txt](licenses/eventemitter3.txt) | git://github.com/primus/eventemitter3 |
 | gif.js | 0.2.0 | MIT | [licenses/gif.js.txt](licenses/gif.js.txt) | https://github.com/jnordberg/gif.js |
 | ismobilejs | 1.1.1 | MIT | [licenses/ismobilejs.txt](licenses/ismobilejs.txt) | https://github.com/kaimallea/isMobile |
@@ -24,9 +24,9 @@ are listed in `vendor/openscreen/VENDORED.md` in the demoreel repository.
 | motion-utils | 15.0.0 | MIT | [licenses/motion-utils.txt](licenses/motion-utils.txt) | https://github.com/motiondivision/motion |
 | parse-svg-path | 0.2.0 | MIT | [licenses/parse-svg-path.txt](licenses/parse-svg-path.txt) | git://github.com/jkroso/parse-svg-path |
 | pixi-filters | 6.1.5 | MIT | [licenses/pixi-filters.txt](licenses/pixi-filters.txt) | https://github.com/pixijs/filters |
-| pixi.js | 8.23.0 | MIT | [licenses/pixi.js.txt](licenses/pixi.js.txt) | https://github.com/pixijs/pixijs |
-| three | 0.187.0 | MIT | [licenses/three.txt](licenses/three.txt) | https://github.com/mrdoob/three.js |
-| web-demuxer | 4.0.0 | MIT | [licenses/web-demuxer.txt](licenses/web-demuxer.txt) | https://github.com/ForeverSc/web-demuxer |
+| pixi.js | 8.24.0 | MIT | [licenses/pixi.js.txt](licenses/pixi.js.txt) | https://github.com/pixijs/pixijs |
+| three | 0.188.0 | MIT | [licenses/three.txt](licenses/three.txt) | https://github.com/mrdoob/three.js |
+| web-demuxer | 4.1.0 | MIT | [licenses/web-demuxer.txt](licenses/web-demuxer.txt) | https://github.com/bilibili/web-demuxer |
 
 MPL-2.0 code (mediabunny) is included unmodified; its source is available from the
 repository linked above and from the npm package of the listed version.

@@ -6,14 +6,14 @@ Dogfoods `demoreel` + `skills/demoreel/SKILL.md` by giving cheap OpenRouter mode
 
 ```bash
 export OPENROUTER_API_KEY=...
-npm run build:lib
+bun run build:lib
 
 # Default cheap lineup (MCP mode, sequential)
-npm run eval
+bun run eval
 
 # Pick models / mode / task (`tasklet` or dark-mode `canvas` with drag + background music)
-npm run eval -- --models google/gemini-3.1-flash-lite,anthropic/claude-haiku-5.5 --mode mcp --task tasklet
-npm run eval -- --task canvas --mode cli --max-turns 14
+bun run eval --models google/gemini-3.1-flash-lite,anthropic/claude-haiku-5.5 --mode mcp --task tasklet
+bun run eval --task canvas --mode cli --max-turns 14
 ```
 
 ## Outputs (`eval/out/<timestamp>/`, gitignored)

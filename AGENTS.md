@@ -25,14 +25,14 @@ scenario.ts --loadScenario--> Scenario.run(scene)
   reviewSheet (src/sheet.ts)    framesheet inspect --marks, else ffmpeg tile sheet
   exportGif (src/gif.ts)        two-pass palette-optimised GIF export
   MCP server (src/mcp.ts)       official stdio MCP server (`demoreel mcp`)
-  Agent evals (eval/run.ts)     OpenRouter MCP/CLI usability eval harness (`npm run eval`)
+  Agent evals (eval/run.ts)     OpenRouter MCP/CLI usability eval harness (`bun run eval`)
 ```
 
 - `src/` is TypeScript with explicit `.ts` import extensions and erasable syntax only (no
   enums, namespaces or parameter properties): Bun, Node >= 22.18 and vitest run it directly;
   `tsc -p tsconfig.build.json` rewrites the extensions to `.js` for `dist/`.
 - `src/openscreen.ts` resolves `dist/renderer` and `dist/openscreen/project.js` relative to the
-  package root, so the same code works from `src/` and `dist/`. Run `npm run build:renderer`
+  package root, so the same code works from `src/` and `dist/`. Run `bun run build:renderer`
   once after cloning (tests need it).
 - `layout.ts` mirrors OpenScreen's compositing math (padding scale `1 - p/100*0.4`, centred
   fit, stage-normalised zoom focus, `clampFocusToScale`, `computeZoomTransform`). Zoom focus in
@@ -40,7 +40,7 @@ scenario.ts --loadScenario--> Scenario.run(scene)
 - `src/stage-camera.ts` is the only place that knows where a stage screen is and what the camera
   sees. `renderer/stage.ts` builds the devices to match `screenPlane()`; the 3D integration test
   checks marks.json against rendered pixels, so run it after touching either.
-- The stage format lives in `src/stage-spec.ts`. After changing it run `npm run schema` (a unit
+- The stage format lives in `src/stage-spec.ts`. After changing it run `bun run schema` (a unit
   test compares `schema/stage.schema.json`). Keep it plain data: no functions, no class instances.
 - Times: everything in `timeline.json` is ms on the recording clock (first screencast frame =
   0). `marks.json` is in seconds of the rendered output (after trims).
@@ -48,11 +48,13 @@ scenario.ts --loadScenario--> Scenario.run(scene)
 ## Commands
 
 ```bash
-npm ci && npx playwright install chromium
-npm run build             # dist/renderer (Vite), dist/openscreen, dist/*.js + .d.ts, licenses/
-npm run typecheck
-npm test                  # unit tests (vitest)
-npm run test:integration  # records + renders a 640x360 clip (DEMOREEL_RENDER=0 skips render)
+bun install && bunx playwright install chromium
+bun run build             # dist/renderer (Vite), dist/openscreen, dist/*.js + .d.ts, licenses/
+bun run typecheck         # bun check
+bun run lint              # bun lint, warnings fail
+bun run fmt               # bun fmt (tabs, 120); not on vendor/, examples/ or JSON
+bun run test                  # unit tests (vitest)
+bun run test:integration  # records + renders a 640x360 clip (DEMOREEL_RENDER=0 skips render)
 scripts/smoke-tarball.sh  # npm pack, install into a temp project, run the CLI from there
 node dist/cli.js run examples/local-demo.ts --out out/local
 ```
@@ -70,12 +72,12 @@ persistence) and is the source of the prebuilt bundle; it is not shipped raw.
 2. `node scripts/vendor-openscreen.ts /tmp/openscreen` (rewrites `vendor/openscreen/`, incl.
    `VENDORED.md` with the commit and the npm packages the files import).
 3. Align `devDependencies` (pixi.js, pixi-filters, mediabunny, web-demuxer, motion, gif.js)
-   with OpenScreen's `package.json`, `npm install`.
-4. `npm run build:renderer` (also regenerates `THIRD_PARTY_NOTICES.md` and `licenses/`).
+   with OpenScreen's `package.json`, `bun install`.
+4. `bun run build:renderer` (also regenerates `THIRD_PARTY_NOTICES.md` and `licenses/`).
 5. Check `renderer/main.ts` still matches what `VideoEditor.tsx` passes to `VideoExporter`
    (new config fields), and that `src/layout.ts` / `src/zoom.ts` constants still hold:
    `test/zoom.test.ts` compares DEPTH_SCALES and the transition windows with the bundle.
-6. `npm test && npm run test:integration`, look at a rendered sheet.
+6. `bun run test && bun run test:integration`, look at a rendered sheet.
 
 Never edit files under `vendor/openscreen/`; adapt in `renderer/` or `src/` instead.
 
