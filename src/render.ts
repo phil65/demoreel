@@ -8,6 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Page } from "playwright";
 import { DemoreelError, type GpuMode, launchChromium, renderArgs } from "./env.ts";
+import { sourceToOutputMs } from "./idle.ts";
 import {
 	mergeMusicConfig,
 	type MusicConfig,
@@ -15,6 +16,7 @@ import {
 	muxAudioTracks,
 	normalizeMusicConfig,
 	resolveMusicTrack,
+	sidecarVttPath,
 } from "./music.ts";
 import { openscreenProjectApi, rendererDir } from "./openscreen.ts";
 import { type Handler, sendFile, serveStatic } from "./server.ts";
@@ -87,6 +89,10 @@ export function projectVideoPath(
 	const p = v.startsWith("file://") ? new URL(v).pathname : v;
 	return path.isAbsolute(p) ? p : path.resolve(path.dirname(projectPath), p);
 }
+
+/** The regions without their ids, to compare two lists. */
+const regionKey = (list: (TrimRegion & { speed?: number })[] = []) =>
+	JSON.stringify([...list].sort((a, b) => a.startMs - b.startMs).map((r) => [r.startMs, r.endMs, r.speed]));
 
 /**
  * Opens the prebuilt renderer bundle in headless Chromium, lets `fn` call into it and stores the
@@ -207,7 +213,6 @@ export async function renderProject(opts: RenderOptions): Promise<RenderResult> 
 	const projectDir = path.dirname(projectPath);
 	const timelinePath = path.join(projectDir, "timeline.json");
 	let tl: {
-		outputDurationMs?: number;
 		voiceCues?: VoiceCue[];
 		trimRegions?: TrimRegion[];
 		speedRegions?: SpeedRegion[];
@@ -221,7 +226,22 @@ export async function renderProject(opts: RenderOptions): Promise<RenderResult> 
 		}
 	}
 
-	const voiceCues = tl?.voiceCues ?? [];
+	// The picture has the cuts of the project, which may have been edited in OpenScreen since timeline.json was written.
+	const { trimRegions: trims, speedRegions: speeds } = v.normalized as {
+		trimRegions: TrimRegion[];
+		speedRegions: SpeedRegion[];
+	};
+	if (tl && regionKey(trims) + regionKey(speeds) !== regionKey(tl.trimRegions) + regionKey(tl.speedRegions)) {
+		warnings.push(
+			"the project has other cuts than timeline.json: the video follows them, the times in marks.json don't",
+		);
+	}
+	const allCues = tl?.voiceCues ?? [];
+	// What is said in a part that was cut goes with the picture.
+	const outMs = (ms: number) => sourceToOutputMs(ms, trims, speeds, frameRate);
+	const voiceCues = allCues.filter((c) => outMs(c.endMs) > outMs(c.startMs));
+	const writeVtt = tl?.options?.voice?.captions !== "off";
+	if (writeVtt && allCues.length && !voiceCues.length) fs.rmSync(sidecarVttPath(outputPath), { force: true });
 	const baseMusic = normalizeMusicConfig(tl?.options?.music);
 	const overrideMusic = normalizeMusicConfig(opts.music);
 	const effectiveMusic = mergeMusicConfig(baseMusic, overrideMusic);
@@ -246,11 +266,7 @@ export async function renderProject(opts: RenderOptions): Promise<RenderResult> 
 
 	if (voiceCues.length > 0 || wantsMusic) {
 		try {
-			const hasTimeEdits = Boolean(tl?.trimRegions?.length || tl?.speedRegions?.length);
-			const outDurMs =
-				!hasTimeEdits && tl?.outputDurationMs && tl.outputDurationMs > 0
-					? tl.outputDurationMs
-					: Math.round((await probeDuration(outputPath)) * 1000);
+			const outDurMs = Math.round((await probeDuration(outputPath)) * 1000);
 			let musicPath: string | undefined;
 			if (wantsMusic && effectiveMusic) {
 				const resolved = await resolveMusicTrack(effectiveMusic, {
@@ -266,10 +282,10 @@ export async function renderProject(opts: RenderOptions): Promise<RenderResult> 
 				music: effectiveMusic,
 				outputDurationMs: outDurMs,
 				baseDir: projectDir,
-				trims: tl?.trimRegions,
-				speeds: tl?.speedRegions,
+				trims,
+				speeds,
 				frameRate,
-				writeVtt: tl?.options?.voice?.captions !== "off",
+				writeVtt,
 			});
 			audioMuxed = mux.audioMuxed;
 			musicMuxed = mux.musicMuxed;
@@ -278,7 +294,7 @@ export async function renderProject(opts: RenderOptions): Promise<RenderResult> 
 				bytes = fs.statSync(outputPath).size;
 			}
 			if (voiceCues.length > 0) {
-				const voiceFindings = lintVoiceCues(voiceCues, outDurMs, tl?.trimRegions, tl?.speedRegions, frameRate);
+				const voiceFindings = lintVoiceCues(voiceCues, outDurMs, trims, speeds, frameRate);
 				for (const f of voiceFindings) warnings.push(`[voice:${f.severity}] ${f.message}`);
 			}
 		} catch (e) {
