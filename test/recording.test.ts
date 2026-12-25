@@ -52,4 +52,19 @@ describe.skipIf(!hasChromium || !hasFfmpeg)("recordScenario", () => {
 		});
 		await expect(lost).rejects.toThrow(/ENOENT/);
 	}, 30_000);
+
+	it("goes on until an arrow, image or zoom of the last line is over", async () => {
+		const button = `<button id=b style="position:absolute;left:600px;top:300px">Go</button>`;
+		const last: Record<string, (scene: Scene) => Promise<unknown>> = {
+			arrow: (scene) => scene.arrow("#b", { duration: 1800 }),
+			image: (scene) => scene.image("data:image/svg+xml,<svg/>", { duration: 1800 }),
+			zoom: (scene) => scene.zoom("#b", { duration: 1800 }),
+		};
+		for (const [kind, run] of Object.entries(last)) {
+			const { result } = await record(kind, button, run);
+			const action = result.actions.find((a) => a.kind === kind)!;
+			expect(action.endMs - action.startMs, kind).toBeCloseTo(1800);
+			expect(result.durationMs, kind).toBeGreaterThan(action.endMs);
+		}
+	}, 60_000);
 });

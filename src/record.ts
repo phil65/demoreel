@@ -243,9 +243,9 @@ export async function recordScenario(input: Scenario, opts: RecordOptions = {}):
 		);
 		const tRun = Date.now();
 		await session.scenario.run(scene, { baseUrl: session.baseUrl });
-		// Hold the last frame so the final zoom-out, captions, highlights and voice cues finish.
-		const highlights = scene.actions.filter((a) => a.kind === "highlight");
-		const lastCaptionEnd = Math.max(0, ...scene.captions.map((c) => c.endMs), ...highlights.map((a) => a.endMs));
+		// Hold the last frame so the final zoom-out, captions, highlights, arrows, images and voice cues finish.
+		const overlays = scene.actions.filter((a) => ["highlight", "arrow", "image", "zoom"].includes(a.kind));
+		const lastCaptionEnd = Math.max(0, ...scene.captions.map((c) => c.endMs), ...overlays.map((a) => a.endMs));
 		const lastVoiceEnd = Math.max(0, ...scene.voiceCues.map((c) => c.endMs));
 		await scene.pause(Math.max(900, Math.max(lastCaptionEnd, lastVoiceEnd) - scene.now() + 300));
 		timings.scenarioMs = Date.now() - tRun;
