@@ -294,6 +294,9 @@ export interface SayOptions extends SayDeliveryOptions {
 	label?: string;
 }
 
+/** The target is below a sticky or fixed bar of the page: scrolling it to the middle helps. */
+class BelowBarError extends Error {}
+
 /** How long a disabled or covered target may take to become usable. */
 const ACTIONABLE_TIMEOUT_MS = 3000;
 
@@ -750,12 +753,21 @@ export class Scene {
 					// An icon or text without pointer events of its own: the button or link around it takes the click.
 					const control = el.closest("button, a, summary, label, [role=button], [role=link]");
 					const ok = hit === el || (hit !== null && (el.contains(hit) || control?.contains(hit))) || isLabelForEl(hit);
-					return { ok, cover: ok ? null : describe(hit) };
+					// Not a dialog or side bar: those also cover the middle of the window.
+					let bar = hit;
+					while (bar && !/(sticky|fixed)/.test(getComputedStyle(bar).position)) bar = bar.parentElement;
+					const middle = window.innerHeight * 0.45;
+					const b = bar?.getBoundingClientRect();
+					return {
+						ok,
+						cover: ok ? null : describe(hit),
+						belowBar: Boolean(b && (b.top > middle || b.bottom < middle)),
+					};
 				},
 				{ x: px, y: py },
 			);
 			if (!check.ok) {
-				throw new Error(
+				throw new (check.belowBar ? BelowBarError : Error)(
 					`target ${describeTarget(target)} is covered by ${check.cover} at (${Math.round(point.x)}, ${Math.round(point.y)})`,
 				);
 			}
@@ -771,7 +783,7 @@ export class Scene {
 	 */
 	private async approachTarget(target: Target, opts: { requireEnabled?: boolean; checkHit?: boolean } = {}) {
 		let info = await this.prepare(target);
-		const startMs = this.now();
+		let startMs = this.now();
 		let arriveMs = startMs;
 		for (let attempt = 0; attempt < 3; attempt++) {
 			const pt = this.aimPoint(info.aim);
@@ -796,6 +808,7 @@ export class Scene {
 				info = { loc: info.loc, ...(await this.inspect(info.loc, target)) };
 			}
 		}
+		let uncovered = false;
 		// Like Playwright, give a button time to become enabled and a spinner or toast time to go away.
 		for (const deadline = Date.now() + ACTIONABLE_TIMEOUT_MS; ; await sleep(100)) {
 			try {
@@ -803,6 +816,13 @@ export class Scene {
 				break;
 			} catch (e) {
 				if (Date.now() >= deadline) throw e;
+				if (!(e instanceof BelowBarError) || uncovered) continue;
+				uncovered = true;
+				await this.scrollTo(info.loc, undefined, "uncover");
+				info = { loc: info.loc, ...(await this.inspect(info.loc, target)) };
+				startMs = this.now();
+				await this.travel(this.aimPoint(info.aim), info.aim, info.kind);
+				arriveMs = this.now();
 			}
 		}
 		return { ...info, startMs, arriveMs };
@@ -1192,17 +1212,20 @@ export class Scene {
 		if (isScrollDelta(target)) {
 			await this.animateScroll(target.by, opts.duration);
 		} else {
-			await this.scrollTo(this.locate(target), opts.duration, true);
+			await this.scrollTo(this.locate(target), opts.duration, "always");
 		}
 		await sleep(this.ms(350));
 	}
 
-	/** `always`: asked for by the scenario, so also when the target can be seen already. */
-	private async scrollTo(loc: Locator, duration?: number, always = false) {
+	/**
+	 * Scrolls until the target can be seen. `"always"`: asked for by the scenario, so also when it can be seen already;
+	 * `"uncover"`: to the middle of its scrollers, away from a sticky bar.
+	 */
+	private async scrollTo(loc: Locator, duration?: number, mode?: "always" | "uncover") {
 		const startMs = this.now();
 		const scrollTargetInOwnFrame = async (
 			el: Element,
-			opts: { durOverride: number | null; speed: number; fast: boolean; always: boolean },
+			opts: { durOverride: number | null; speed: number; fast: boolean; mode?: "always" | "uncover" },
 		) => {
 			const html = document.documentElement;
 			const docScroller = document.scrollingElement ?? html;
@@ -1233,7 +1256,7 @@ export class Scene {
 				if (isDoc) {
 					const canY = scroller.scrollHeight > scroller.clientHeight + 1;
 					const canX = scroller.scrollWidth > scroller.clientWidth + 1;
-					if (canY && (opts.always || r.top < 0 || r.bottom > window.innerHeight)) {
+					if (canY && (opts.mode || r.top < 0 || r.bottom > window.innerHeight)) {
 						dy = r.top + r.height / 2 - window.innerHeight * 0.45;
 					}
 					if (canX && (r.left < 0 || r.right > window.innerWidth)) {
@@ -1248,7 +1271,7 @@ export class Scene {
 					const cTop = sr.top + scroller.clientTop * sy;
 					const cWidth = scroller.clientWidth * sx;
 					const cHeight = scroller.clientHeight * sy;
-					if (isScrollY(scroller) && (r.top < cTop || r.bottom > cTop + cHeight)) {
+					if (isScrollY(scroller) && (opts.mode === "uncover" || r.top < cTop || r.bottom > cTop + cHeight)) {
 						dy = (r.top + r.height / 2 - (cTop + cHeight * 0.5)) / sy;
 					}
 					if (isScrollX(scroller) && (r.left < cLeft || r.right > cLeft + cWidth)) {
@@ -1293,7 +1316,7 @@ export class Scene {
 			}
 			return moved;
 		};
-		const evalOpts = { durOverride: duration ?? null, speed: this.pacing.speed, fast: this.fast, always };
+		const evalOpts = { durOverride: duration ?? null, speed: this.pacing.speed, fast: this.fast, mode };
 		let moved = await loc.evaluate(scrollTargetInOwnFrame, evalOpts);
 		// If the target lives inside an iframe, also scroll enclosing frame elements into view.
 		if (typeof loc.elementHandle === "function") {
@@ -1312,7 +1335,7 @@ export class Scene {
 			}
 		}
 		// A scroll in the timeline ends the zoom: only when something moved.
-		if (!moved && !always) return;
+		if (!moved && mode !== "always") return;
 		this.cursorBox = null;
 		this.record({ kind: "scroll", startMs, arriveMs: startMs });
 	}
