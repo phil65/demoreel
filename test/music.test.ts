@@ -7,6 +7,7 @@ import {
 	bucketMusicDurationMs,
 	buildDuckingVolumeExpr,
 	extractLyriaAudio,
+	mergeMusicConfig,
 	muxAudioTracks,
 	normalizeMusicConfig,
 	resolveMusicTrack,
@@ -44,6 +45,23 @@ describe("music config & ducking helpers", () => {
 		expect(bucketMusicDurationMs(5_000)).toBe(10_000);
 		expect(bucketMusicDurationMs(18_200)).toBe(25_000);
 		expect(bucketMusicDurationMs(18_900)).toBe(25_000); // same cache bucket despite 700ms pacing change
+	});
+
+	it("mergeMusicConfig clears conflicting src vs provider/prompt overrides (#16)", () => {
+		const baseFile = { src: "./bed.mp3", volume: 0.2 };
+		const aiOverride = mergeMusicConfig(baseFile, { provider: "elevenlabs", prompt: "jazz" });
+		expect(aiOverride).toEqual({ volume: 0.2, provider: "elevenlabs", prompt: "jazz" });
+		expect(aiOverride?.src).toBeUndefined();
+
+		const baseAi = { provider: "elevenlabs" as const, prompt: "jazz", volume: 0.2 };
+		const fileOverride = mergeMusicConfig(baseAi, { src: "./other.mp3" });
+		expect(fileOverride).toEqual({ volume: 0.2, src: "./other.mp3" });
+		expect(fileOverride?.provider).toBeUndefined();
+		expect(fileOverride?.prompt).toBeUndefined();
+
+		const partialOverride = mergeMusicConfig(baseFile, { provider: "elevenlabs" });
+		expect(partialOverride?.src).toBeUndefined();
+		expect(partialOverride?.provider).toBe("elevenlabs");
 	});
 
 	it("builds smooth piecewise-linear ducking volume expressions and merges adjacent cues", () => {
@@ -245,6 +263,76 @@ describe("muxAudioTracks (real ffmpeg)", () => {
 					(s) => s.codec_type === "audio" && s.codec_name === "aac" && s.channels === 2 && s.sample_rate === "48000",
 				),
 			).toBe(true);
+		} finally {
+			fs.rmSync(tmp, { recursive: true, force: true });
+		}
+	});
+
+	it.skipIf(!hasFfmpeg)("muxes audio and writes VTT cleanly for non-.mp4 output paths (#17)", async () => {
+		const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "demoreel-mux-ext-"));
+		try {
+			const musicPath = path.join(tmp, "bed.wav");
+			fs.writeFileSync(musicPath, makeSineWav(0.8, 220));
+			const voiceDir = path.join(tmp, "voice");
+			fs.mkdirSync(voiceDir, { recursive: true });
+			fs.writeFileSync(path.join(voiceDir, "cue-01.wav"), makeSineWav(0.5, 440));
+
+			for (const name of ["clip.m4v", "clipnoext"]) {
+				const videoPath = path.join(tmp, name);
+				const mk = spawnSync("ffmpeg", [
+					"-y",
+					"-loglevel",
+					"error",
+					"-f",
+					"lavfi",
+					"-i",
+					"color=c=0x1e293b:s=320x180:d=1.5:r=15",
+					"-c:v",
+					"libx264",
+					"-pix_fmt",
+					"yuv420p",
+					"-f",
+					"mp4",
+					videoPath,
+				]);
+				expect(mk.status).toBe(0);
+
+				const res = await muxAudioTracks(videoPath, {
+					voiceCues: [
+						{
+							id: "cue-01",
+							text: "Hello",
+							startMs: 100,
+							endMs: 600,
+							durationMs: 500,
+							audioFile: "voice/cue-01.wav",
+							timings: [],
+						},
+					],
+					musicPath,
+					outputDurationMs: 1500,
+					baseDir: tmp,
+					writeVtt: true,
+				});
+				expect(res.audioMuxed).toBe(true);
+				expect(res.musicMuxed).toBe(true);
+				expect(res.vttPath).toBeTruthy();
+				expect(res.vttPath).not.toBe(videoPath);
+				expect(fs.existsSync(res.vttPath!)).toBe(true);
+				expect(fs.readFileSync(res.vttPath!, "utf8")).toContain("WEBVTT");
+
+				const probe = spawnSync(
+					"ffprobe",
+					["-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", videoPath],
+					{
+						encoding: "utf8",
+					},
+				);
+				expect(probe.status).toBe(0);
+				const types = probe.stdout.trim().split(/\s+/);
+				expect(types).toContain("video");
+				expect(types).toContain("audio");
+			}
 		} finally {
 			fs.rmSync(tmp, { recursive: true, force: true });
 		}

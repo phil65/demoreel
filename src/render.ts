@@ -8,7 +8,14 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Page } from "playwright";
 import { DemoreelError, type GpuMode, launchChromium, renderArgs } from "./env.ts";
-import { type MusicConfig, type MusicInput, muxAudioTracks, normalizeMusicConfig, resolveMusicTrack } from "./music.ts";
+import {
+	mergeMusicConfig,
+	type MusicConfig,
+	type MusicInput,
+	muxAudioTracks,
+	normalizeMusicConfig,
+	resolveMusicTrack,
+} from "./music.ts";
 import { openscreenProjectApi, rendererDir } from "./openscreen.ts";
 import { type Handler, sendFile, serveStatic } from "./server.ts";
 import { probeDuration } from "./sheet.ts";
@@ -172,6 +179,7 @@ export async function renderProject(opts: RenderOptions): Promise<RenderResult> 
 		);
 		safeCursor = { ...safeCursor, size: clamped };
 	}
+	const frameRate = opts.frameRate ?? 30;
 	const { result, gpu, readyAt } = await withRendererPage({ ...opts, log, outputPath }, [serveMedia], (page) =>
 		page.evaluate(
 			(req) =>
@@ -182,7 +190,7 @@ export async function renderProject(opts: RenderOptions): Promise<RenderResult> 
 				project,
 				cursorData,
 				videoUrl: mediaUrl,
-				frameRate: opts.frameRate ?? 30,
+				frameRate,
 				quality: opts.quality,
 				cursor: safeCursor,
 			},
@@ -216,8 +224,20 @@ export async function renderProject(opts: RenderOptions): Promise<RenderResult> 
 	const voiceCues = tl?.voiceCues ?? [];
 	const baseMusic = normalizeMusicConfig(tl?.options?.music);
 	const overrideMusic = normalizeMusicConfig(opts.music);
-	const effectiveMusic: MusicConfig | undefined =
-		overrideMusic || baseMusic ? { ...baseMusic, ...overrideMusic } : undefined;
+	const effectiveMusic = mergeMusicConfig(baseMusic, overrideMusic);
+	const incompleteAiMusic = Boolean(
+		effectiveMusic &&
+		effectiveMusic.enabled !== false &&
+		!effectiveMusic.src &&
+		Boolean(effectiveMusic.provider) !== Boolean(effectiveMusic.prompt),
+	);
+	if (incompleteAiMusic && effectiveMusic) {
+		warnings.push(
+			effectiveMusic.provider
+				? `audio mux skipped: music provider "${effectiveMusic.provider}" requires --music-prompt (or music.prompt)`
+				: "audio mux skipped: --music-prompt requires --music-provider (or music.provider)",
+		);
+	}
 	const wantsMusic = Boolean(
 		effectiveMusic &&
 		effectiveMusic.enabled !== false &&
@@ -226,8 +246,9 @@ export async function renderProject(opts: RenderOptions): Promise<RenderResult> 
 
 	if (voiceCues.length > 0 || wantsMusic) {
 		try {
+			const hasTimeEdits = Boolean(tl?.trimRegions?.length || tl?.speedRegions?.length);
 			const outDurMs =
-				tl?.outputDurationMs && tl.outputDurationMs > 0
+				!hasTimeEdits && tl?.outputDurationMs && tl.outputDurationMs > 0
 					? tl.outputDurationMs
 					: Math.round((await probeDuration(outputPath)) * 1000);
 			let musicPath: string | undefined;
@@ -247,6 +268,7 @@ export async function renderProject(opts: RenderOptions): Promise<RenderResult> 
 				baseDir: projectDir,
 				trims: tl?.trimRegions,
 				speeds: tl?.speedRegions,
+				frameRate,
 				writeVtt: tl?.options?.voice?.captions !== "off",
 			});
 			audioMuxed = mux.audioMuxed;
@@ -256,7 +278,7 @@ export async function renderProject(opts: RenderOptions): Promise<RenderResult> 
 				bytes = fs.statSync(outputPath).size;
 			}
 			if (voiceCues.length > 0) {
-				const voiceFindings = lintVoiceCues(voiceCues, outDurMs, tl?.trimRegions, tl?.speedRegions);
+				const voiceFindings = lintVoiceCues(voiceCues, outDurMs, tl?.trimRegions, tl?.speedRegions, frameRate);
 				for (const f of voiceFindings) warnings.push(`[voice:${f.severity}] ${f.message}`);
 			}
 		} catch (e) {
