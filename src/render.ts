@@ -8,6 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Page } from "playwright";
 import { DemoreelError, type GpuMode, launchChromium, renderArgs } from "./env.ts";
+import { sourceToOutputMs } from "./idle.ts";
 import {
 	mergeMusicConfig,
 	type MusicConfig,
@@ -15,6 +16,7 @@ import {
 	muxAudioTracks,
 	normalizeMusicConfig,
 	resolveMusicTrack,
+	sidecarVttPath,
 } from "./music.ts";
 import { openscreenProjectApi, rendererDir } from "./openscreen.ts";
 import { type Handler, sendFile, serveStatic } from "./server.ts";
@@ -38,6 +40,7 @@ export interface RenderOptions {
 	frameRate?: number;
 	/** OpenScreen export quality: medium (720p), good (1080p), source. Default: the project's. */
 	quality?: "medium" | "good" | "source";
+	/** Default: the scenario's `cursor`, from `timeline.json`. */
 	cursor?: CursorStyle;
 	/** Optional background music override (takes precedence over `timeline.json`). */
 	music?: MusicInput;
@@ -77,7 +80,10 @@ function readProject(projectPath: string) {
 	}
 }
 
-/** Resolves the project's screen video (absolute, or relative to the project file). */
+/**
+ * Resolves the project's screen video (absolute, or relative to the project file). In a copied or moved output
+ * directory, that is the recording there: the project still has the path of the old place.
+ */
 export function projectVideoPath(
 	project: { media?: { screenVideoPath?: string }; videoPath?: string },
 	projectPath: string,
@@ -85,8 +91,24 @@ export function projectVideoPath(
 	const v = project.media?.screenVideoPath ?? project.videoPath;
 	if (!v) throw new DemoreelError(`${projectPath} has no media.screenVideoPath`);
 	const p = v.startsWith("file://") ? new URL(v).pathname : v;
-	return path.isAbsolute(p) ? p : path.resolve(path.dirname(projectPath), p);
+	const dir = path.dirname(projectPath);
+	const own = path.join(dir, path.basename(p));
+	if (fs.existsSync(own) && recordingName(dir) === path.basename(p)) return own;
+	return path.isAbsolute(p) ? p : path.resolve(dir, p);
 }
+
+/** The recording's file name, if `dir` is the output directory of a run. */
+function recordingName(dir: string): string | undefined {
+	try {
+		return JSON.parse(fs.readFileSync(path.join(dir, "timeline.json"), "utf8")).files?.recording;
+	} catch {
+		return undefined;
+	}
+}
+
+/** The regions without their ids, to compare two lists. */
+const regionKey = (list: (TrimRegion & { speed?: number })[] = []) =>
+	JSON.stringify([...list].sort((a, b) => a.startMs - b.startMs).map((r) => [r.startMs, r.endMs, r.speed]));
 
 /**
  * Opens the prebuilt renderer bundle in headless Chromium, lets `fn` call into it and stores the
@@ -171,8 +193,23 @@ export async function renderProject(opts: RenderOptions): Promise<RenderResult> 
 		return true;
 	};
 	const preWarnings: string[] = [];
-	let safeCursor = opts.cursor;
-	if (safeCursor?.size !== undefined && (safeCursor.size > 8 || safeCursor.size < 0.5)) {
+	const projectDir = path.dirname(projectPath);
+	const timelinePath = path.join(projectDir, "timeline.json");
+	let tl: {
+		voiceCues?: VoiceCue[];
+		trimRegions?: TrimRegion[];
+		speedRegions?: SpeedRegion[];
+		options?: { cursor?: CursorStyle; voice?: VoiceConfig; music?: MusicConfig };
+	} | null = null;
+	if (fs.existsSync(timelinePath)) {
+		try {
+			tl = JSON.parse(fs.readFileSync(timelinePath, "utf8"));
+		} catch (e) {
+			preWarnings.push(`timeline.json parse skipped: ${(e as Error).message}`);
+		}
+	}
+	let safeCursor: CursorStyle = { ...tl?.options?.cursor, ...opts.cursor };
+	if (safeCursor.size !== undefined && (safeCursor.size > 8 || safeCursor.size < 0.5)) {
 		const clamped = Math.min(8, Math.max(0.5, safeCursor.size));
 		preWarnings.push(
 			`cursor.size=${safeCursor.size} is a scale multiplier (default 3, not pixels) — clamped to ${clamped}`,
@@ -204,24 +241,22 @@ export async function renderProject(opts: RenderOptions): Promise<RenderResult> 
 	let vttPath: string | undefined;
 
 	// Mux voiceCues and/or background music into the MP4 (stream-copying video via `-c:v copy`).
-	const projectDir = path.dirname(projectPath);
-	const timelinePath = path.join(projectDir, "timeline.json");
-	let tl: {
-		outputDurationMs?: number;
-		voiceCues?: VoiceCue[];
-		trimRegions?: TrimRegion[];
-		speedRegions?: SpeedRegion[];
-		options?: { voice?: VoiceConfig; music?: MusicConfig };
-	} | null = null;
-	if (fs.existsSync(timelinePath)) {
-		try {
-			tl = JSON.parse(fs.readFileSync(timelinePath, "utf8"));
-		} catch (e) {
-			warnings.push(`timeline.json parse skipped: ${(e as Error).message}`);
-		}
+	// The picture has the cuts of the project, which may have been edited in OpenScreen since timeline.json was written.
+	const { trimRegions: trims, speedRegions: speeds } = v.normalized as {
+		trimRegions: TrimRegion[];
+		speedRegions: SpeedRegion[];
+	};
+	if (tl && regionKey(trims) + regionKey(speeds) !== regionKey(tl.trimRegions) + regionKey(tl.speedRegions)) {
+		warnings.push(
+			"the project has other cuts than timeline.json: the video follows them, the times in marks.json don't",
+		);
 	}
-
-	const voiceCues = tl?.voiceCues ?? [];
+	const allCues = tl?.voiceCues ?? [];
+	// What is said in a part that was cut goes with the picture.
+	const outMs = (ms: number) => sourceToOutputMs(ms, trims, speeds, frameRate);
+	const voiceCues = allCues.filter((c) => outMs(c.endMs) > outMs(c.startMs));
+	const writeVtt = tl?.options?.voice?.captions !== "off";
+	if (writeVtt && allCues.length && !voiceCues.length) fs.rmSync(sidecarVttPath(outputPath), { force: true });
 	const baseMusic = normalizeMusicConfig(tl?.options?.music);
 	const overrideMusic = normalizeMusicConfig(opts.music);
 	const effectiveMusic = mergeMusicConfig(baseMusic, overrideMusic);
@@ -246,11 +281,7 @@ export async function renderProject(opts: RenderOptions): Promise<RenderResult> 
 
 	if (voiceCues.length > 0 || wantsMusic) {
 		try {
-			const hasTimeEdits = Boolean(tl?.trimRegions?.length || tl?.speedRegions?.length);
-			const outDurMs =
-				!hasTimeEdits && tl?.outputDurationMs && tl.outputDurationMs > 0
-					? tl.outputDurationMs
-					: Math.round((await probeDuration(outputPath)) * 1000);
+			const outDurMs = Math.round((await probeDuration(outputPath)) * 1000);
 			let musicPath: string | undefined;
 			if (wantsMusic && effectiveMusic) {
 				const resolved = await resolveMusicTrack(effectiveMusic, {
@@ -266,10 +297,10 @@ export async function renderProject(opts: RenderOptions): Promise<RenderResult> 
 				music: effectiveMusic,
 				outputDurationMs: outDurMs,
 				baseDir: projectDir,
-				trims: tl?.trimRegions,
-				speeds: tl?.speedRegions,
+				trims,
+				speeds,
 				frameRate,
-				writeVtt: tl?.options?.voice?.captions !== "off",
+				writeVtt,
 			});
 			audioMuxed = mux.audioMuxed;
 			musicMuxed = mux.musicMuxed;
@@ -278,7 +309,7 @@ export async function renderProject(opts: RenderOptions): Promise<RenderResult> 
 				bytes = fs.statSync(outputPath).size;
 			}
 			if (voiceCues.length > 0) {
-				const voiceFindings = lintVoiceCues(voiceCues, outDurMs, tl?.trimRegions, tl?.speedRegions, frameRate);
+				const voiceFindings = lintVoiceCues(voiceCues, outDurMs, trims, speeds, frameRate);
 				for (const f of voiceFindings) warnings.push(`[voice:${f.severity}] ${f.message}`);
 			}
 		} catch (e) {
