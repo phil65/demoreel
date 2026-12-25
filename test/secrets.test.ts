@@ -1,6 +1,9 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { launchChromium } from "../src/env.ts";
-import { dryRunScenario } from "../src/record.ts";
+import { dryRunScenario, saveStorageState } from "../src/record.ts";
 import type { Scene } from "../src/scene.ts";
 
 const hasChromium = await launchChromium()
@@ -44,5 +47,25 @@ describe.skipIf(!hasChromium)("typed secrets", () => {
 		expect(texts).toEqual(
 			typed.map(([target], i) => `${target} ${i === 0 || i === typed.length - 1 ? "S3cret" : "••••••••"}`),
 		);
+	});
+});
+
+describe.skipIf(process.platform === "win32")("saveStorageState", () => {
+	it("writes a file that only the current user can read, also over an older one", () => {
+		const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "demoreel-login-"));
+		const mode = (file: string) => (fs.statSync(file).mode & 0o777).toString(8);
+		try {
+			const fresh = path.join(tmp, ".demoreel", "auth.json");
+			saveStorageState(fresh, { cookies: [] });
+			expect([mode(fresh), mode(path.dirname(fresh))]).toEqual(["600", "700"]);
+			const old = path.join(tmp, "old.json");
+			fs.writeFileSync(old, "{}");
+			fs.chmodSync(old, 0o644);
+			saveStorageState(old, { cookies: [], origins: [] });
+			expect(mode(old)).toBe("600");
+			expect(JSON.parse(fs.readFileSync(old, "utf8"))).toEqual({ cookies: [], origins: [] });
+		} finally {
+			fs.rmSync(tmp, { recursive: true, force: true });
+		}
 	});
 });

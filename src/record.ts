@@ -130,6 +130,13 @@ export function resolveStorageState(statePath: string | undefined, baseDir = pro
 	return resolved;
 }
 
+/** Writes a login state that only the current user can read: its cookies are as good as the password. */
+export function saveStorageState(file: string, state: unknown): void {
+	fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+	if (fs.existsSync(file)) fs.chmodSync(file, 0o600);
+	fs.writeFileSync(file, JSON.stringify(state, null, 2), { mode: 0o600 });
+}
+
 interface SessionOptions {
 	scenarioFile?: string;
 	overrides?: Partial<Omit<Scenario, "run" | "name">>;
