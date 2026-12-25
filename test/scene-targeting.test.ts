@@ -297,4 +297,35 @@ describe.skipIf(!hasChromium)("Scene targeting, scrolling, iframes, actionabilit
 			expect(hit, name).toBe("t");
 		}
 	});
+
+	it("click({ navigates: true }) waits for the new page, also when it has the same address", async () => {
+		let posts = 0;
+		const srv = http.createServer((q, r) => {
+			if (q.method === "POST") posts++;
+			const body = `<p id=n>${posts} saved</p><form method=post><button id=save>Save</button></form>`;
+			const spa = `<button id=tab onclick="setTimeout(()=>{history.pushState(0,'','/tab');n.textContent='tab'},200)">Tab</button>`;
+			setTimeout(() => r.writeHead(200, { "content-type": "text/html" }).end(body + spa), 200);
+		});
+		await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+		const seen: (string | null)[] = [];
+		try {
+			const res = await dryRunScenario({
+				name: "same-address",
+				viewport: { width: 640, height: 360 },
+				async run(scene) {
+					await scene.goto(`http://127.0.0.1:${(srv.address() as { port: number }).port}/`);
+					for (const target of ["#save", "#save", "#tab"]) {
+						await scene.click(target, { navigates: true });
+						seen.push(await scene.page.locator("#n").textContent());
+					}
+				},
+			});
+			expect(res.error).toBeUndefined();
+			expect(seen).toEqual(["1 saved", "2 saved", "tab"]);
+			expect(res.actions.filter((a) => a.kind === "goto")).toHaveLength(3);
+		} finally {
+			srv.closeAllConnections();
+			srv.close();
+		}
+	});
 });

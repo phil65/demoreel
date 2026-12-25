@@ -933,8 +933,9 @@ export class Scene {
 		let navAtMs: number | null = null;
 		// Only a new document counts: pushState and #anchors keep the page and must not end the zoom.
 		let newDocument = opts.navigates === true;
+		let requested = false;
 		const onRequest = (request: Request) => {
-			if (request.isNavigationRequest() && request.frame() === this.page.mainFrame()) newDocument = true;
+			if (request.isNavigationRequest() && request.frame() === this.page.mainFrame()) requested = newDocument = true;
 		};
 		const onNav = (frame: Frame) => {
 			if (frame === this.page.mainFrame() && newDocument && navAtMs === null) {
@@ -947,7 +948,14 @@ export class Scene {
 			this.page.on("framenavigated", onNav);
 		}
 		try {
-			const nav = opts.navigates ? this.page.waitForURL((u) => u.toString() !== urlBefore, { timeout: 15000 }) : null;
+			// The new page may have the same address: a form that posts to itself, a reload link.
+			const nav = opts.navigates
+				? this.page.waitForEvent("framenavigated", {
+						timeout: 15000,
+						predicate: (f) => f === this.page.mainFrame() && (requested || this.page.url() !== urlBefore),
+					})
+				: null;
+			nav?.catch(() => {}); // reported below, unless the click fails first
 			await this.clickHere();
 			const clickEndMs = this.now();
 			this.record({
