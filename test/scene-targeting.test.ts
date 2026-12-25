@@ -328,4 +328,41 @@ describe.skipIf(!hasChromium)("Scene targeting, scrolling, iframes, actionabilit
 			srv.close();
 		}
 	});
+
+	it("scroll({ by }) scrolls what scrolls in place of the page, and records nothing if nothing moved", async () => {
+		const long = `<div style="height:2000px">content</div>`;
+		const pages: Record<string, [string, string | null]> = {
+			document: [long, "html"],
+			"fixed shell": [
+				`<style>body{height:100vh;overflow:hidden;display:flex}</style><nav style="width:100px;overflow:auto">${long}</nav><main style="flex:1;overflow:auto">${long}</main>`,
+				"main",
+			],
+			"scrolling body": [
+				`<style>html{height:100%;overflow:hidden}body{height:100%;overflow:auto}</style>${long}`,
+				"body",
+			],
+			"cursor over an empty part": [
+				`<main style="width:200px;height:200px;overflow:auto">${long}</main><aside style="width:50px;height:50px;overflow:auto">${long}</aside>`,
+				"main",
+			],
+			"short page": ["short", null],
+		};
+		for (const [name, [body, scroller]] of Object.entries(pages)) {
+			let moved: string[] = [];
+			const res = await dryRunScenario({
+				name: "scroll-by",
+				viewport: { width: 640, height: 360 },
+				async run(scene) {
+					await scene.goto(`data:text/html,${encodeURIComponent(`<!doctype html><body style="margin:0">${body}`)}`);
+					await scene.scroll({ by: 600 });
+					moved = await scene.page.evaluate(() =>
+						[...document.querySelectorAll("*")].filter((e) => e.scrollTop === 600).map((e) => e.localName),
+					);
+				},
+			});
+			expect(res.error, name).toBeUndefined();
+			expect(moved, name).toEqual(scroller ? [scroller] : []);
+			expect(res.actions.filter((a) => a.kind === "scroll").length, name).toBe(scroller ? 1 : 0);
+		}
+	});
 });

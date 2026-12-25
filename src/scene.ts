@@ -1190,7 +1190,7 @@ export class Scene {
 		await this.ensureRecording();
 		await sleep(this.ms(this.pacing.beforeAction));
 		if (isScrollDelta(target)) {
-			await this.animateScroll(null, target.by, opts.duration);
+			await this.animateScroll(target.by, opts.duration);
 		} else {
 			await this.scrollTo(this.locate(target), opts.duration, true);
 		}
@@ -1317,43 +1317,70 @@ export class Scene {
 		this.record({ kind: "scroll", startMs, arriveMs: startMs });
 	}
 
-	private async animateScroll(loc: Locator | null, delta: number, duration?: number) {
+	/** Scrolls the page by `delta` px, or what scrolls in its place: pages with a fixed shell scroll in a container. */
+	private async animateScroll(delta: number, duration?: number) {
 		const startMs = this.now();
 		const dur = this.ms(duration ?? Math.min(1600, Math.max(500, 380 + Math.abs(delta) * 0.6)));
-		const fn = async (el: Element | null, args: { delta: number; dur: number }) => {
-			const isScrollable = (n: Element) => {
-				const s = getComputedStyle(n);
-				return /(auto|scroll|overlay)/.test(s.overflowY) && n.scrollHeight > n.clientHeight + 1;
-			};
-			let box: Element | null = el?.parentElement ?? null;
-			while (box && box !== document.body && !isScrollable(box)) box = box.parentElement;
-			const scroller = box && box !== document.body ? box : (document.scrollingElement ?? document.documentElement);
-			const html = document.documentElement;
-			const prevBehavior = html.style.scrollBehavior;
-			html.style.scrollBehavior = "auto";
-			(scroller as HTMLElement).style.scrollBehavior = "auto";
-			const from = scroller.scrollTop;
-			const max = scroller.scrollHeight - scroller.clientHeight;
-			const to = Math.max(0, Math.min(max, from + args.delta));
-			const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
-			if (args.dur <= 0) {
-				scroller.scrollTop = to;
-			} else {
-				await new Promise<void>((resolve) => {
-					const t0 = performance.now();
-					const step = () => {
-						const t = Math.min(1, (performance.now() - t0) / args.dur);
-						scroller.scrollTop = from + (to - from) * ease(t);
-						if (t < 1) requestAnimationFrame(step);
-						else resolve();
+		const moved = await this.page.locator("html").evaluate(
+			async (html, args) => {
+				const range = (n: Element) => n.scrollHeight - n.clientHeight;
+				const scrolls = (n: Element) => /(auto|scroll|overlay)/.test(getComputedStyle(n).overflowY) && range(n) > 1;
+				const canMove = (n: Element) => scrolls(n) && (args.delta > 0 ? n.scrollTop < range(n) - 1 : n.scrollTop > 0);
+				const page = document.scrollingElement ?? html;
+				// The window takes its overflow from <html>, or from <body> if <html> has none.
+				const root = getComputedStyle(html).overflowY === "visible" ? (document.body ?? html) : html;
+				const locked = /(hidden|clip)/.test(getComputedStyle(root).overflowY);
+				let scroller: Element | undefined;
+				if (locked || range(page) <= 1) {
+					// Like a mouse wheel: what scrolls below the cursor. Else the largest one in the window.
+					let el = document.elementFromPoint(args.cursor.x, args.cursor.y);
+					while (el && !canMove(el)) el = el.parentElement ?? (el.getRootNode() as ShadowRoot).host ?? null;
+					const visibleArea = (n: Element) => {
+						const r = n.getBoundingClientRect();
+						const w = Math.min(r.right, window.innerWidth) - Math.max(r.left, 0);
+						const h = Math.min(r.bottom, window.innerHeight) - Math.max(r.top, 0);
+						return Math.max(0, w) * Math.max(0, h);
 					};
-					requestAnimationFrame(step);
+					scroller =
+						el ??
+						[...document.querySelectorAll("body, body *")]
+							.filter((n) => canMove(n) && visibleArea(n) > 0)
+							.sort((a, b) => visibleArea(b) - visibleArea(a))[0];
+				}
+				const box = (scroller ?? page) as HTMLElement;
+				const styles = [html, box].map((n) => (n as HTMLElement).style);
+				const before = styles.map((style) => style.scrollBehavior);
+				for (const style of styles) style.scrollBehavior = "auto";
+				const from = box.scrollTop;
+				const to = Math.max(0, Math.min(range(box), from + args.delta));
+				const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
+				if (args.dur <= 0 || Math.abs(to - from) < 1) {
+					box.scrollTop = to;
+				} else {
+					await new Promise<void>((resolve) => {
+						const t0 = performance.now();
+						const step = () => {
+							const t = Math.min(1, (performance.now() - t0) / args.dur);
+							box.scrollTop = from + (to - from) * ease(t);
+							if (t < 1) requestAnimationFrame(step);
+							else resolve();
+						};
+						requestAnimationFrame(step);
+					});
+				}
+				const end = box.scrollTop;
+				styles.forEach((style, i) => {
+					style.scrollBehavior = before[i]!;
 				});
-			}
-			html.style.scrollBehavior = prevBehavior;
-		};
-		// <html> has no scrollable parent, so it resolves to the document scroller.
-		await (loc ?? this.page.locator("html")).evaluate(fn, { delta, dur });
+				return Math.abs(end - from) >= 1;
+			},
+			{ delta, dur, cursor: this.cursor },
+		);
+		// A scroll in the timeline ends the zoom: only when something moved.
+		if (!moved) {
+			console.error(`warning: scene.scroll({ by: ${delta} }) moved nothing: the page is at its end or can't scroll`);
+			return;
+		}
 		this.cursorBox = null;
 		this.record({ kind: "scroll", startMs, arriveMs: startMs });
 	}

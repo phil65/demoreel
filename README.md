@@ -186,7 +186,7 @@ Good to know:
 | `type(target, text, { clear, zoom })` | click into a field and type with human-ish timing |
 | `hover(target, { dwell, zoom })` | move there and rest (no zoom unless asked) |
 | `moveTo(target \| {x, y})` | move the cursor, nothing else |
-| `scroll(target \| { by: px })` | smooth scroll (the page's or the target's scroll container) |
+| `scroll(target \| { by: px })` | smooth scroll (the page or the target's scroll container; `by` also in a page whose content scrolls in a container) |
 | `press(key, { show, duration })` | keyboard shortcut (Playwright syntax); optional keycap HUD pill |
 | `pause(ms)` | wait |
 | `caption(text, { duration, wait, animation })` | caption overlay (an OpenScreen text annotation, sharp at any zoom; optional `fade` / `rise` / `pop` / `typewriter` animation) |
