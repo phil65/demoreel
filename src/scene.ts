@@ -5,7 +5,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import type { ElementHandle, Frame, Locator, Page } from "playwright";
+import type { ElementHandle, Frame, Locator, Page, Request } from "playwright";
 import { easeAimed, makePath, mulberry32, type Point, sleep, travelDuration } from "./motion.ts";
 import type {
 	ActionRecord,
@@ -294,6 +294,9 @@ export interface SayOptions extends SayDeliveryOptions {
 	label?: string;
 }
 
+/** How long a disabled or covered target may take to become usable. */
+const ACTIONABLE_TIMEOUT_MS = 3000;
+
 export interface VoiceCueHandle {
 	readonly cue: VoiceCue;
 	/** Waits until this cue's speech (+ padMs) has finished. */
@@ -309,7 +312,7 @@ export interface VoiceCueHandle {
 interface Inspected {
 	box: Box;
 	kind: CursorKind;
-	/** Whether the element is visible within its clipped ancestor containers. */
+	/** Whether all of the element can be seen (not cut off by a scroller, a frame or the window). */
 	inView?: boolean;
 	/** Box of the closest `data-demoreel-zoom` ancestor (incl. the element itself). */
 	anchor?: { box: Box; value: string };
@@ -433,7 +436,7 @@ export class Scene {
 				cause: e,
 			});
 		}
-		const info = (await loc.evaluate((el, attr) => {
+		const info = (await loc.evaluate(async (el, attr) => {
 			const r = el.getBoundingClientRect();
 			const anchorEl = el.closest(`[${attr}]`);
 			const ar = anchorEl?.getBoundingClientRect();
@@ -450,42 +453,17 @@ export class Scene {
 				tag === "summary" ||
 				tag === "select" ||
 				tag === "label";
-			const clip = { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
-			let p: Element | null = el.parentElement;
-			while (p && p !== document.documentElement) {
-				const cs = getComputedStyle(p);
-				const clipX = /(auto|scroll|overlay|hidden|clip)/.test(cs.overflowX);
-				const clipY = /(auto|scroll|overlay|hidden|clip)/.test(cs.overflowY);
-				if (clipX || clipY) {
-					const pr = p.getBoundingClientRect();
-					const sw = (p as HTMLElement).offsetWidth > 0 ? pr.width / (p as HTMLElement).offsetWidth : 1;
-					const sh = (p as HTMLElement).offsetHeight > 0 ? pr.height / (p as HTMLElement).offsetHeight : 1;
-					if (clipX) {
-						const l = pr.left + p.clientLeft * sw;
-						clip.left = Math.max(clip.left, l);
-						clip.right = Math.min(clip.right, l + p.clientWidth * sw);
-					}
-					if (clipY) {
-						const t = pr.top + p.clientTop * sh;
-						clip.top = Math.max(clip.top, t);
-						clip.bottom = Math.min(clip.bottom, t + p.clientHeight * sh);
-					}
-				}
-				p = p.parentElement;
-			}
-			const clipW = clip.right - clip.left;
-			const clipH = clip.bottom - clip.top;
-			const cx = r.left + r.width / 2;
-			const cy = r.top + r.height / 2;
-			const fitX =
-				r.width <= clipW + 1
-					? r.left >= clip.left - 1 && r.right <= clip.right + 1
-					: cx >= clip.left && cx <= clip.right;
-			const fitY =
-				r.height <= clipH + 1
-					? r.top >= clip.top - 1 && r.bottom <= clip.bottom + 1
-					: cy >= clip.top && cy <= clip.bottom;
-			const inView = r.width > 0 && r.height > 0 && clipW > 0 && clipH > 0 && fitX && fitY;
+			// The browser's own answer: knows scrollers, frames, fixed elements and overflow that belongs to the viewport.
+			const inView = await new Promise<boolean>((resolve) => {
+				const io = new IntersectionObserver(([entry]) => {
+					io.disconnect();
+					const { boundingClientRect: b, intersectionRect: v } = entry!;
+					resolve(
+						v.width > 0 && v.height > 0 && Math.abs(v.width - b.width) <= 1 && Math.abs(v.height - b.height) <= 1,
+					);
+				});
+				io.observe(el);
+			});
 			return {
 				box: { x: r.x, y: r.y, width: r.width, height: r.height },
 				inView,
@@ -676,7 +654,9 @@ export class Scene {
 						const lbl = node?.closest?.("label");
 						return Boolean(lbl && (lbl as HTMLLabelElement).control === el);
 					};
-					const ok = hit === el || (hit !== null && el.contains(hit)) || isLabelForEl(hit);
+					// An icon or text without pointer events of its own: the button or link around it takes the click.
+					const control = el.closest("button, a, summary, label, [role=button], [role=link]");
+					const ok = hit === el || (hit !== null && (el.contains(hit) || control?.contains(hit))) || isLabelForEl(hit);
 					return { ok, cover: ok ? null : describe(hit) };
 				},
 				{ x: px, y: py },
@@ -707,9 +687,8 @@ export class Scene {
 			await sleep(this.ms(this.pacing.aimDwell));
 			if (typeof info.loc.elementHandle !== "function") break;
 			const fresh = await this.inspect(info.loc, target);
+			// A small move below the cursor (a hover effect) is fine: aim again only when the cursor misses.
 			const shifted =
-				Math.abs(fresh.box.x - info.box.x) > 3 ||
-				Math.abs(fresh.box.y - info.box.y) > 3 ||
 				this.cursor.x < fresh.box.x + 1 ||
 				this.cursor.x > fresh.box.x + fresh.box.width - 1 ||
 				this.cursor.y < fresh.box.y + 1 ||
@@ -724,7 +703,15 @@ export class Scene {
 				info = { loc: info.loc, ...(await this.inspect(info.loc, target)) };
 			}
 		}
-		await this.verifyActionable(info.loc, target, this.cursor, opts);
+		// Like Playwright, give a button time to become enabled and a spinner or toast time to go away.
+		for (const deadline = Date.now() + ACTIONABLE_TIMEOUT_MS; ; await sleep(100)) {
+			try {
+				await this.verifyActionable(info.loc, target, this.cursor, opts);
+				break;
+			} catch (e) {
+				if (Date.now() >= deadline) throw e;
+			}
+		}
 		return { ...info, startMs, arriveMs };
 	}
 
@@ -851,13 +838,21 @@ export class Scene {
 		});
 		const urlBefore = this.page.url();
 		let navAtMs: number | null = null;
+		// Only a new document counts: pushState and #anchors keep the page and must not end the zoom.
+		let newDocument = opts.navigates === true;
+		const onRequest = (request: Request) => {
+			if (request.isNavigationRequest() && request.frame() === this.page.mainFrame()) newDocument = true;
+		};
 		const onNav = (frame: Frame) => {
-			if (frame === this.page.mainFrame() && navAtMs === null) {
+			if (frame === this.page.mainFrame() && newDocument && navAtMs === null) {
 				navAtMs = this.now();
 			}
 		};
 		const hasEvents = typeof this.page.on === "function" && typeof this.page.off === "function";
-		if (hasEvents) this.page.on("framenavigated", onNav);
+		if (hasEvents) {
+			this.page.on("request", onRequest);
+			this.page.on("framenavigated", onNav);
+		}
 		try {
 			const nav = opts.navigates ? this.page.waitForURL((u) => u.toString() !== urlBefore, { timeout: 15000 }) : null;
 			await this.clickHere();
@@ -881,19 +876,24 @@ export class Scene {
 				const navStart = navAtMs ?? this.now();
 				await this.page.waitForLoadState("load");
 				this.cursorBox = null;
-				this.record({
-					kind: "goto",
-					startMs: navStart,
-					arriveMs: navStart,
-					endMs: this.now(),
-					label: this.page.url(),
-				});
+				if (opts.navigates || navAtMs !== null) {
+					this.record({
+						kind: "goto",
+						startMs: navStart,
+						arriveMs: navStart,
+						endMs: this.now(),
+						label: this.page.url(),
+					});
+				}
 				if (opts.navigates) {
 					await sleep(this.ms(this.pacing.afterClick));
 				}
 			}
 		} finally {
-			if (hasEvents) this.page.off("framenavigated", onNav);
+			if (hasEvents) {
+				this.page.off("request", onRequest);
+				this.page.off("framenavigated", onNav);
+			}
 		}
 	}
 
@@ -1089,16 +1089,17 @@ export class Scene {
 		if (isScrollDelta(target)) {
 			await this.animateScroll(null, target.by, opts.duration);
 		} else {
-			await this.scrollTo(this.locate(target), opts.duration);
+			await this.scrollTo(this.locate(target), opts.duration, true);
 		}
 		await sleep(this.ms(350));
 	}
 
-	private async scrollTo(loc: Locator, duration?: number) {
+	/** `always`: asked for by the scenario, so also when the target can be seen already. */
+	private async scrollTo(loc: Locator, duration?: number, always = false) {
 		const startMs = this.now();
 		const scrollTargetInOwnFrame = async (
 			el: Element,
-			opts: { durOverride: number | null; speed: number; fast: boolean },
+			opts: { durOverride: number | null; speed: number; fast: boolean; always: boolean },
 		) => {
 			const html = document.documentElement;
 			const docScroller = document.scrollingElement ?? html;
@@ -1119,6 +1120,7 @@ export class Scene {
 			}
 			scrollers.push(docScroller);
 
+			let moved = false;
 			const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 			for (const scroller of scrollers) {
 				const isDoc = scroller === docScroller || scroller === html || scroller === document.body;
@@ -1128,7 +1130,7 @@ export class Scene {
 				if (isDoc) {
 					const canY = scroller.scrollHeight > scroller.clientHeight + 1;
 					const canX = scroller.scrollWidth > scroller.clientWidth + 1;
-					if (canY && (r.top < 0 || r.bottom > window.innerHeight)) {
+					if (canY && (opts.always || r.top < 0 || r.bottom > window.innerHeight)) {
 						dy = r.top + r.height / 2 - window.innerHeight * 0.45;
 					}
 					if (canX && (r.left < 0 || r.right > window.innerWidth)) {
@@ -1158,6 +1160,7 @@ export class Scene {
 				const toY = Math.max(0, Math.min(maxY, fromY + dy));
 				const moveDist = Math.hypot(toX - fromX, toY - fromY);
 				if (moveDist < 1) continue;
+				moved = true;
 
 				const prevHtmlBehavior = html.style.scrollBehavior;
 				const prevScrollerBehavior = (scroller as HTMLElement).style.scrollBehavior;
@@ -1185,9 +1188,10 @@ export class Scene {
 				html.style.scrollBehavior = prevHtmlBehavior;
 				(scroller as HTMLElement).style.scrollBehavior = prevScrollerBehavior;
 			}
+			return moved;
 		};
-		const evalOpts = { durOverride: duration ?? null, speed: this.pacing.speed, fast: this.fast };
-		await loc.evaluate(scrollTargetInOwnFrame, evalOpts);
+		const evalOpts = { durOverride: duration ?? null, speed: this.pacing.speed, fast: this.fast, always };
+		let moved = await loc.evaluate(scrollTargetInOwnFrame, evalOpts);
 		// If the target lives inside an iframe, also scroll enclosing frame elements into view.
 		if (typeof loc.elementHandle === "function") {
 			const handle = await loc.elementHandle();
@@ -1195,7 +1199,7 @@ export class Scene {
 				for (let f = await handle?.ownerFrame(); f?.parentFrame(); f = f.parentFrame()) {
 					const frameEl = await f.frameElement();
 					try {
-						await frameEl.evaluate(scrollTargetInOwnFrame, evalOpts);
+						if (await frameEl.evaluate(scrollTargetInOwnFrame, evalOpts)) moved = true;
 					} finally {
 						await frameEl.dispose().catch(() => {});
 					}
@@ -1204,6 +1208,8 @@ export class Scene {
 				await handle?.dispose().catch(() => {});
 			}
 		}
+		// A scroll in the timeline ends the zoom: only when something moved.
+		if (!moved && !always) return;
 		this.cursorBox = null;
 		this.record({ kind: "scroll", startMs, arriveMs: startMs });
 	}
