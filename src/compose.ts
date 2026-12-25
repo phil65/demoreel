@@ -312,6 +312,17 @@ export function outputFiles(dir: string): { name: string; video: string; marks: 
 	};
 }
 
+/** Padding, crop and aspect ratio as they are in the kept project: zooms and marks are positions on that picture. */
+function editedGeometry(projectPath: string): Partial<LookOptions> {
+	if (!fs.existsSync(projectPath)) return {};
+	const { padding, cropRegion, aspectRatio } = JSON.parse(fs.readFileSync(projectPath, "utf8")).editor ?? {};
+	return {
+		...(typeof padding === "number" ? { padding } : {}),
+		...(cropRegion ? { crop: cropRegion } : {}),
+		...(typeof aspectRatio === "string" ? { aspectRatio } : {}),
+	};
+}
+
 /** Re-derives zoom / idle regions, project and marks from an output dir's timeline.json. */
 export function rezoom(
 	dir: string,
@@ -355,7 +366,7 @@ export function rezoom(
 			frameTimes: tl.frameTimes ?? [],
 			timings: tl.timings,
 			zoom: { ...tl.options?.zoom, ...overrides.zoom },
-			look: { ...tl.options?.look, ...overrides.look },
+			look: { ...tl.options?.look, ...editedGeometry(projectPath), ...overrides.look },
 			trimIdle: trimIdle ?? false,
 			cursor,
 			voice: tl.options?.voice,
