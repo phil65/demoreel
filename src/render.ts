@@ -40,6 +40,7 @@ export interface RenderOptions {
 	frameRate?: number;
 	/** OpenScreen export quality: medium (720p), good (1080p), source. Default: the project's. */
 	quality?: "medium" | "good" | "source";
+	/** Default: the scenario's `cursor`, from `timeline.json`. */
 	cursor?: CursorStyle;
 	/** Optional background music override (takes precedence over `timeline.json`). */
 	music?: MusicInput;
@@ -177,8 +178,23 @@ export async function renderProject(opts: RenderOptions): Promise<RenderResult> 
 		return true;
 	};
 	const preWarnings: string[] = [];
-	let safeCursor = opts.cursor;
-	if (safeCursor?.size !== undefined && (safeCursor.size > 8 || safeCursor.size < 0.5)) {
+	const projectDir = path.dirname(projectPath);
+	const timelinePath = path.join(projectDir, "timeline.json");
+	let tl: {
+		voiceCues?: VoiceCue[];
+		trimRegions?: TrimRegion[];
+		speedRegions?: SpeedRegion[];
+		options?: { cursor?: CursorStyle; voice?: VoiceConfig; music?: MusicConfig };
+	} | null = null;
+	if (fs.existsSync(timelinePath)) {
+		try {
+			tl = JSON.parse(fs.readFileSync(timelinePath, "utf8"));
+		} catch (e) {
+			preWarnings.push(`timeline.json parse skipped: ${(e as Error).message}`);
+		}
+	}
+	let safeCursor: CursorStyle = { ...tl?.options?.cursor, ...opts.cursor };
+	if (safeCursor.size !== undefined && (safeCursor.size > 8 || safeCursor.size < 0.5)) {
 		const clamped = Math.min(8, Math.max(0.5, safeCursor.size));
 		preWarnings.push(
 			`cursor.size=${safeCursor.size} is a scale multiplier (default 3, not pixels) — clamped to ${clamped}`,
@@ -210,22 +226,6 @@ export async function renderProject(opts: RenderOptions): Promise<RenderResult> 
 	let vttPath: string | undefined;
 
 	// Mux voiceCues and/or background music into the MP4 (stream-copying video via `-c:v copy`).
-	const projectDir = path.dirname(projectPath);
-	const timelinePath = path.join(projectDir, "timeline.json");
-	let tl: {
-		voiceCues?: VoiceCue[];
-		trimRegions?: TrimRegion[];
-		speedRegions?: SpeedRegion[];
-		options?: { voice?: VoiceConfig; music?: MusicConfig };
-	} | null = null;
-	if (fs.existsSync(timelinePath)) {
-		try {
-			tl = JSON.parse(fs.readFileSync(timelinePath, "utf8"));
-		} catch (e) {
-			warnings.push(`timeline.json parse skipped: ${(e as Error).message}`);
-		}
-	}
-
 	// The picture has the cuts of the project, which may have been edited in OpenScreen since timeline.json was written.
 	const { trimRegions: trims, speedRegions: speeds } = v.normalized as {
 		trimRegions: TrimRegion[];

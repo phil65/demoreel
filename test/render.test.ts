@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type ComposeInput, compose } from "../src/compose.ts";
 import { launchChromium } from "../src/env.ts";
 import type { OpenScreenProject } from "../src/project.ts";
-import { renderProject } from "../src/render.ts";
+import { type CursorStyle, renderProject, type RenderOptions } from "../src/render.ts";
 
 const hasChromium = await launchChromium()
 	.then(async (b) => {
@@ -42,7 +42,7 @@ function outputDir(dir: string, over: Partial<ComposeInput> = {}) {
 		samples: [],
 		frameTimes: [],
 		timings: {},
-		look: { padding: 0 },
+		look: { padding: 0, borderRadius: 0, shadowIntensity: 0 },
 		...over,
 	});
 }
@@ -53,7 +53,8 @@ function editProject(projectPath: string, edit: (project: OpenScreenProject) => 
 	fs.writeFileSync(projectPath, JSON.stringify(project));
 }
 
-const render = (projectPath: string) => renderProject({ projectPath, quality: "source", frameRate: 20, log: () => {} });
+const render = (projectPath: string, opts: Partial<RenderOptions> = {}) =>
+	renderProject({ projectPath, quality: "source", frameRate: 20, log: () => {}, ...opts });
 
 /** Level of every 50 ms of the audio track, after an ffmpeg filter. */
 function levels(video: string, filter: string) {
@@ -114,5 +115,32 @@ describe.skipIf(!hasChromium || !hasFfmpeg)("renderProject on a project that was
 		expect(vtt.match(/^[\d:.]+ -->/gm)).toEqual(["00:00:01.000 -->", "00:00:03.000 -->"]);
 		expect(vtt).not.toContain("lost");
 		expect(r.warnings).toEqual([expect.stringContaining("marks.json")]);
+	}, 60_000);
+
+	it("draws the cursor of the scenario, also when only the project is given", async () => {
+		const samples = [0, 900].map((timeMs) => ({ timeMs, cx: 0.5, cy: 0.5, interactionType: "move" as const }));
+		const size = async (cursor: CursorStyle | undefined, opts?: CursorStyle) => {
+			const { projectPath } = outputDir(path.join(tmp, "cursor"), { cursor, samples });
+			const r = await render(projectPath, { cursor: opts });
+			const gray = ffmpeg(
+				"-ss",
+				"0.5",
+				"-i",
+				r.outputPath,
+				"-frames:v",
+				"1",
+				"-pix_fmt",
+				"gray",
+				"-f",
+				"rawvideo",
+				"-",
+			);
+			return gray.filter((v) => Math.abs(v - gray[0]!) > 40).length;
+		};
+		const normal = await size(undefined);
+		expect(normal).toBeGreaterThan(0);
+		expect(await size({ size: 8 })).toBeGreaterThan(normal * 3);
+		expect(await size({ size: 8 }, { size: 3 })).toBe(normal);
+		expect(await size({ show: false })).toBe(0);
 	}, 60_000);
 });
