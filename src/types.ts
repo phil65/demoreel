@@ -130,7 +130,7 @@ export interface BlurAnnotation {
 	color?: "black" | "white";
 	intensity?: number;
 	blockSize?: number;
-	/** `"dom"` = CSS blur injected on the DOM element (tracks zoom & scroll); `"overlay"` = OpenScreen post-process region. */
+	/** `"dom"` = CSS/SVG filter injected on the DOM element (tracks zoom & scroll); `"overlay"` = OpenScreen post-process region. */
 	mode?: "dom" | "overlay";
 	label?: string;
 }
@@ -147,6 +147,8 @@ export interface ArrowAnnotation {
 	strokeWidth?: number;
 	/** Arrow box size in percent of canvas width/height (default `9`). */
 	size?: number;
+	/** `"dom"` = SVG arrow injected in the page (tracks zoom & scroll); `"overlay"` = OpenScreen figure region. */
+	mode?: "dom" | "overlay";
 	label?: string;
 }
 
