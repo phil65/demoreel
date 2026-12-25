@@ -80,7 +80,10 @@ function readProject(projectPath: string) {
 	}
 }
 
-/** Resolves the project's screen video (absolute, or relative to the project file). */
+/**
+ * Resolves the project's screen video (absolute, or relative to the project file). In a copied or moved output
+ * directory, that is the recording there: the project still has the path of the old place.
+ */
 export function projectVideoPath(
 	project: { media?: { screenVideoPath?: string }; videoPath?: string },
 	projectPath: string,
@@ -88,7 +91,19 @@ export function projectVideoPath(
 	const v = project.media?.screenVideoPath ?? project.videoPath;
 	if (!v) throw new DemoreelError(`${projectPath} has no media.screenVideoPath`);
 	const p = v.startsWith("file://") ? new URL(v).pathname : v;
-	return path.isAbsolute(p) ? p : path.resolve(path.dirname(projectPath), p);
+	const dir = path.dirname(projectPath);
+	const own = path.join(dir, path.basename(p));
+	if (fs.existsSync(own) && recordingName(dir) === path.basename(p)) return own;
+	return path.isAbsolute(p) ? p : path.resolve(dir, p);
+}
+
+/** The recording's file name, if `dir` is the output directory of a run. */
+function recordingName(dir: string): string | undefined {
+	try {
+		return JSON.parse(fs.readFileSync(path.join(dir, "timeline.json"), "utf8")).files?.recording;
+	} catch {
+		return undefined;
+	}
 }
 
 /** The regions without their ids, to compare two lists. */

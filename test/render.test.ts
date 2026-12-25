@@ -3,10 +3,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type ComposeInput, compose } from "../src/compose.ts";
+import { type ComposeInput, compose, rezoom } from "../src/compose.ts";
 import { launchChromium } from "../src/env.ts";
 import type { OpenScreenProject } from "../src/project.ts";
-import { type CursorStyle, renderProject, type RenderOptions } from "../src/render.ts";
+import { type CursorStyle, projectVideoPath, renderProject, type RenderOptions } from "../src/render.ts";
 
 const hasChromium = await launchChromium()
 	.then(async (b) => {
@@ -65,6 +65,37 @@ function levels(video: string, filter: string) {
 		return Math.sqrt(sum / 400);
 	});
 }
+
+describe.skipIf(!hasFfmpeg)("a copied or moved output directory", () => {
+	it("uses its own recording, for `render` and after `rezoom`", () => {
+		const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "demoreel-copy-"));
+		const read = (file: string) => JSON.parse(fs.readFileSync(file, "utf8"));
+		const videoOf = (file: string) => path.relative(tmp, projectVideoPath(read(file), file));
+		try {
+			const { projectPath } = outputDir(path.join(tmp, "one"));
+			fs.cpSync(path.join(tmp, "one"), path.join(tmp, "copy"), { recursive: true });
+			const copy = path.join(tmp, "copy", "demo.openscreen");
+			expect(videoOf(projectPath)).toBe(path.join("one", "recording.mp4"));
+			expect(videoOf(copy)).toBe(path.join("copy", "recording.mp4"));
+
+			editProject(copy, (project) => {
+				project.editor.wallpaper = "#112233";
+			});
+			const { project } = rezoom(path.join(tmp, "copy"));
+			expect(project.media.screenVideoPath).toBe(path.join(tmp, "copy", "recording.mp4"));
+			expect(project.videoPath).toBe(project.media.screenVideoPath);
+			expect(project.editor.wallpaper).toBe("#112233");
+
+			// A project that was saved somewhere else keeps the recording it names.
+			const elsewhere = path.join(tmp, "elsewhere.openscreen");
+			fs.copyFileSync(projectPath, elsewhere);
+			fs.copyFileSync(path.join(tmp, "one", "recording.mp4"), path.join(tmp, "recording.mp4"));
+			expect(videoOf(elsewhere)).toBe(path.join("one", "recording.mp4"));
+		} finally {
+			fs.rmSync(tmp, { recursive: true, force: true });
+		}
+	});
+});
 
 describe.skipIf(!hasChromium || !hasFfmpeg)("renderProject on a project that was edited in OpenScreen", () => {
 	let tmp = "";
