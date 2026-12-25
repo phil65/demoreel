@@ -6,11 +6,34 @@
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { ffmpegBin, ffprobeBin, run } from "./env.ts";
+import { DemoreelError, ffmpegBin, ffprobeBin, run } from "./env.ts";
 
 export async function probeDuration(video: string) {
 	const out = await run(ffprobeBin(), ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", video]);
 	return Number(out.trim());
+}
+
+/** Duration of the picture, which can be shorter than the audio, and of its frames (seconds). */
+async function probeFrames(video: string): Promise<{ duration: number; frame: number }> {
+	const out = await run(ffprobeBin(), [
+		"-v",
+		"error",
+		"-select_streams",
+		"v:0",
+		"-show_entries",
+		"stream=duration,avg_frame_rate",
+		"-of",
+		"json",
+		video,
+	]);
+	const stream = JSON.parse(out).streams?.[0] ?? {};
+	const [frames, seconds] = String(stream.avg_frame_rate).split("/").map(Number);
+	const frame = seconds! / frames!;
+	return {
+		// WebM and Matroska only know the duration of the file.
+		duration: Number(stream.duration) || (await probeDuration(video)),
+		frame: Number.isFinite(frame) ? frame : 0,
+	};
 }
 
 /** Extracts a single full-resolution PNG frame at `seconds` from a video via ffmpeg. */
@@ -20,11 +43,14 @@ export async function extractFrame(
 	outPng?: string,
 ): Promise<{ outPng: string; seconds: number; duration: number }> {
 	const src = path.resolve(video);
-	const duration = await probeDuration(src);
-	const clamped = Math.max(0, Math.min(Number.isFinite(seconds) ? seconds : 0, Math.max(0, duration - 0.05)));
+	const { duration, frame } = await probeFrames(src);
+	const last = Math.max(0, duration - Math.max(0.05, frame + 0.002));
+	const clamped = Math.max(0, Math.min(Number.isFinite(seconds) ? seconds : 0, last));
 	const dst = path.resolve(outPng ?? src.replace(/\.\w+$/, `.frame-${clamped.toFixed(2)}s.png`));
 	fs.mkdirSync(path.dirname(dst), { recursive: true });
+	fs.rmSync(dst, { force: true });
 	await run(ffmpegBin(), ["-y", "-loglevel", "error", "-ss", clamped.toFixed(3), "-i", src, "-frames:v", "1", dst]);
+	if (!fs.existsSync(dst)) throw new DemoreelError(`${src} has no frame at ${clamped.toFixed(2)}s`);
 	return { outPng: dst, seconds: clamped, duration };
 }
 

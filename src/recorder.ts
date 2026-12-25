@@ -29,6 +29,7 @@ export class ScreencastRecorder {
 	private frames: FrameInfo[] = [];
 	private lastFrameData: string | null = null;
 	private pending: Promise<unknown>[] = [];
+	private writeError: Error | null = null;
 	private stopTs = 0;
 	private firstFrame: Promise<void>;
 	private resolveFirst!: () => void;
@@ -67,7 +68,11 @@ export class ScreencastRecorder {
 			const file = path.join(this.dir, `f${String(index).padStart(6, "0")}.jpg`);
 			const ts = (ev.metadata.timestamp ?? Date.now() / 1000) * 1000;
 			this.frames.push({ file, ts });
-			this.pending.push(fs.promises.writeFile(file, Buffer.from(ev.data, "base64")));
+			this.pending.push(
+				fs.promises.writeFile(file, Buffer.from(ev.data, "base64")).catch((e) => {
+					this.writeError ??= e;
+				}),
+			);
 			if (index === 0) {
 				this.frameSize = {
 					width: Math.round(ev.metadata.deviceWidth * (ev.metadata.pageScaleFactor ?? 1)),
@@ -116,6 +121,7 @@ export class ScreencastRecorder {
 	 * latest captured frame (sample-and-hold) and pipe its JPEG to ffmpeg, so timing is exact.
 	 */
 	async encode(outPath: string, fps = 30) {
+		if (this.writeError) throw this.writeError;
 		const first = await fs.promises.readFile(this.frames[0].file);
 		this.frameSize = jpegSize(first) ?? this.frameSize;
 		const total = Math.max(1, Math.round(((this.stopTs - this.t0) / 1000) * fps));
@@ -167,17 +173,25 @@ export class ScreencastRecorder {
 			ff.on("error", reject);
 			ff.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`ffmpeg exited ${code}: ${err}`))));
 		});
+		// If ffmpeg ends early, writing fails with EPIPE; `done` has the reason.
+		ff.stdin.on("error", () => {});
+		let ended = false;
+		const end = done
+			.catch(() => {})
+			.then(() => {
+				ended = true;
+			});
 		let idx = 0;
 		let cachedIdx = -1;
 		let cached: Buffer = first;
-		for (let k = 0; k < total; k++) {
+		for (let k = 0; k < total && !ended; k++) {
 			const t = this.t0 + (k * 1000) / fps;
 			while (idx + 1 < this.frames.length && this.frames[idx + 1].ts <= t) idx++;
 			if (idx !== cachedIdx) {
 				cached = await fs.promises.readFile(this.frames[idx].file);
 				cachedIdx = idx;
 			}
-			if (!ff.stdin.write(cached)) await new Promise((r) => ff.stdin.once("drain", r));
+			if (!ff.stdin.write(cached)) await Promise.race([new Promise((r) => ff.stdin.once("drain", r)), end]);
 		}
 		ff.stdin.end();
 		await done;

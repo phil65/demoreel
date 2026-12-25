@@ -72,6 +72,15 @@ describe("deriveZoomRegions", () => {
 		expect(regions[0].endMs).toBe(3150 + DEFAULT_ZOOM_OPTIONS.holdMs);
 	});
 
+	it("keeps the zoom of a long highlight when something in it is clicked", () => {
+		const box = { x: 400, y: 300, width: 300, height: 200 };
+		const highlight: ActionRecord = { kind: "highlight", startMs: 1000, arriveMs: 1000, endMs: 6000, box, zoom: true };
+		const actions = [highlight, click(2000, { x: 450, y: 350, width: 80, height: 30 })];
+		const regions = deriveZoomRegions(actions, vp, 10_000, {}, noPad);
+		expect(regions).toHaveLength(1);
+		expect(regions[0].endMs).toBe(6000 + DEFAULT_ZOOM_OPTIONS.holdMs);
+	});
+
 	it("chains (pans) between nearby actions far apart on screen", () => {
 		const regions = deriveZoomRegions(
 			[click(2000, { x: 100, y: 100, width: 60, height: 30 }), click(3000, { x: 1700, y: 950, width: 60, height: 30 })],

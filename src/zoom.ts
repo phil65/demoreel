@@ -149,7 +149,7 @@ function autoRegions(
 			if (mergedDepth !== null && mergedDepth >= Math.max(2, Math.min(cur.depth, depth) - 1)) {
 				cur.box = merged;
 				cur.depth = mergedDepth;
-				cur.endMs = endMs;
+				cur.endMs = Math.max(cur.endMs, endMs);
 				continue;
 			}
 			// cannot merge: chain (OpenScreen pans between regions < 1500ms apart)
