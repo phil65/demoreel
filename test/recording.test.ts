@@ -1,0 +1,55 @@
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { launchChromium } from "../src/env.ts";
+import { recordScenario } from "../src/record.ts";
+import type { Scene } from "../src/scene.ts";
+
+const hasChromium = await launchChromium()
+	.then(async (b) => {
+		await b.close();
+		return true;
+	})
+	.catch(() => false);
+const hasFfmpeg = spawnSync("ffmpeg", ["-version"]).status === 0;
+
+const html = (body: string) => `data:text/html,${encodeURIComponent(`<!doctype html><body style="margin:0">${body}`)}`;
+
+describe.skipIf(!hasChromium || !hasFfmpeg)("recordScenario", () => {
+	let tmp = "";
+	beforeAll(() => {
+		tmp = fs.mkdtempSync(path.join(os.tmpdir(), "demoreel-recording-"));
+	});
+	afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+	const record = (name: string, body: string, run: (scene: Scene) => Promise<unknown> = async () => {}) =>
+		recordScenario(
+			{
+				name,
+				viewport: { width: 1280, height: 720 },
+				async run(scene) {
+					await scene.goto(html(body));
+					await run(scene);
+				},
+			},
+			{ outDir: path.join(tmp, name) },
+		);
+
+	it("reports why ffmpeg or a frame could not be written", async () => {
+		// Frames larger than a pipe's buffer: writing them fails when ffmpeg is gone.
+		const noise = `<canvas id=c width=1280 height=720></canvas><script>const x=c.getContext("2d"),d=x.createImageData(1280,720);let s=1;for(let i=0;i<d.data.length;i++){s=(s*1103515245+12345)&0x7fffffff;d.data[i]=i%4==3?255:s>>16}x.putImageData(d,0,0)</script>`;
+		fs.mkdirSync(path.join(tmp, "no-output", "recording.mp4"), { recursive: true });
+		await expect(record("no-output", noise)).rejects.toThrow(/ffmpeg exited[\s\S]*recording\.mp4/);
+
+		const lost = record("no-frames", "", async (scene) => {
+			fs.rmSync(path.join(tmp, "no-frames", ".frames"), { recursive: true });
+			await scene.page.evaluate(() => {
+				document.body.style.background = "red";
+			});
+			await scene.pause(300);
+		});
+		await expect(lost).rejects.toThrow(/ENOENT/);
+	}, 30_000);
+});
