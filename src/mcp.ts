@@ -7,6 +7,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { Writable } from "node:stream";
 import { McpServer } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
@@ -182,49 +183,44 @@ export function createMcpServer() {
 			const isUrl = /^https?:\/\//i.test(target);
 			let aria = "";
 			let summary: string;
-			const tmpPng = screenshot ? path.join(os.tmpdir(), `demoreel-inspect-${Date.now()}.png`) : null;
-			try {
-				if (isUrl) {
-					const vp = viewport ? parseSize(viewport) : { width: 1280, height: 800 };
-					const storageState = resolveStorageState(state);
-					const browser = await launchChromium();
-					try {
-						const ctx = await browser.newContext({ viewport: vp, ...(storageState ? { storageState } : {}) });
-						const page = await ctx.newPage();
-						await page.goto(target, { waitUntil: "load" });
+			let screenshotBuf: Buffer | null = null;
+			if (isUrl) {
+				const vp = viewport ? parseSize(viewport) : { width: 1280, height: 800 };
+				const storageState = resolveStorageState(state);
+				const browser = await launchChromium();
+				try {
+					const ctx = await browser.newContext({ viewport: vp, ...(storageState ? { storageState } : {}) });
+					const page = await ctx.newPage();
+					await page.goto(target, { waitUntil: "load" });
+					aria = await page.locator("body").ariaSnapshot();
+					if (screenshot) screenshotBuf = await page.screenshot();
+					summary = `Inspected URL ${target} (${vp.width}x${vp.height})`;
+				} finally {
+					await browser.close().catch(() => {});
+				}
+			} else {
+				const file = path.resolve(target);
+				const scenario = await loadScenario(file);
+				const overrides: NonNullable<RecordOptions["overrides"]> = {};
+				if (viewport) overrides.viewport = parseSize(viewport);
+				const res = await dryRunScenario(scenario, {
+					scenarioFile: file,
+					overrides,
+					storageState: state,
+					atEnd: async (page) => {
 						aria = await page.locator("body").ariaSnapshot();
-						if (tmpPng) await page.screenshot({ path: tmpPng });
-						summary = `Inspected URL ${target} (${vp.width}x${vp.height})`;
-					} finally {
-						await browser.close().catch(() => {});
-					}
-				} else {
-					const file = path.resolve(target);
-					const scenario = await loadScenario(file);
-					const overrides: NonNullable<RecordOptions["overrides"]> = {};
-					if (viewport) overrides.viewport = parseSize(viewport);
-					const res = await dryRunScenario(scenario, {
-						scenarioFile: file,
-						overrides,
-						storageState: state,
-						atEnd: async (page) => {
-							aria = await page.locator("body").ariaSnapshot();
-							if (tmpPng) await page.screenshot({ path: tmpPng });
-						},
-					});
-					summary = res.ok
-						? `Dry-run "${scenario.name}": ${res.actions.length} actions ok (${(res.durationMs / 1000).toFixed(1)}s)`
-						: `Dry-run "${scenario.name}" FAILED at action #${res.error?.actionIndex}: ${res.error?.message}`;
-				}
-				const content: ToolContent[] = [{ type: "text", text: `${summary}\n\n${aria}` }];
-				if (tmpPng) {
-					const img = pngBlock(tmpPng);
-					if (img) content.push(img);
-				}
-				return { content };
-			} finally {
-				if (tmpPng && fs.existsSync(tmpPng)) fs.rmSync(tmpPng, { force: true });
+						if (screenshot) screenshotBuf = await page.screenshot();
+					},
+				});
+				summary = res.ok
+					? `Dry-run "${scenario.name}": ${res.actions.length} actions ok (${(res.durationMs / 1000).toFixed(1)}s)`
+					: `Dry-run "${scenario.name}" FAILED at action #${res.error?.actionIndex}: ${res.error?.message}`;
 			}
+			const content: ToolContent[] = [{ type: "text", text: `${summary}\n\n${aria}` }];
+			if (screenshotBuf) {
+				content.push({ type: "image", data: screenshotBuf.toString("base64"), mimeType: "image/png" });
+			}
+			return { content };
 		},
 	);
 
@@ -260,39 +256,36 @@ export function createMcpServer() {
 				overrides.voice = vc;
 			}
 			let failureAria = "";
-			const tmpPng = path.join(os.tmpdir(), `demoreel-fail-${Date.now()}.png`);
-			try {
-				const res = await dryRunScenario(scenario, {
-					scenarioFile: file,
-					overrides,
-					storageState: state,
-					onFailure: async (_err, page) => {
-						failureAria = await page
-							.locator("body")
-							.ariaSnapshot()
-							.catch(() => "");
-						await page.screenshot({ path: tmpPng }).catch(() => {});
-					},
-				});
-				const lines = res.actions.map((a, i) => `${i}: ok ${a.kind}${a.label ? ` ${a.label}` : ""}`);
-				if (res.voiceCues.length) {
-					lines.push("", formatDryRunVoiceSummary(res.voiceCues));
-				}
-				if (!res.ok && res.error) {
-					lines.push(`FAIL action #${res.error.actionIndex}: ${res.error.message}`);
-					if (failureAria) lines.push("", "ARIA at failure:", failureAria);
-					const content: ToolContent[] = [{ type: "text", text: lines.join("\n") }];
-					const img = pngBlock(tmpPng);
-					if (img) content.push(img);
-					return { isError: true, content };
-				}
-				lines.push(
-					`dry-run "${scenario.name}": ${res.actions.length} actions ok (${(res.durationMs / 1000).toFixed(1)}s)`,
-				);
-				return { content: [{ type: "text", text: lines.join("\n") }] };
-			} finally {
-				if (fs.existsSync(tmpPng)) fs.rmSync(tmpPng, { force: true });
+			let failurePng: Buffer | null = null;
+			const res = await dryRunScenario(scenario, {
+				scenarioFile: file,
+				overrides,
+				storageState: state,
+				onFailure: async (_err, page) => {
+					failureAria = await page
+						.locator("body")
+						.ariaSnapshot()
+						.catch(() => "");
+					failurePng = await page.screenshot().catch(() => null);
+				},
+			});
+			const lines = res.actions.map((a, i) => `${i}: ok ${a.kind}${a.label ? ` ${a.label}` : ""}`);
+			if (res.voiceCues.length) {
+				lines.push("", formatDryRunVoiceSummary(res.voiceCues));
 			}
+			if (!res.ok && res.error) {
+				lines.push(`FAIL action #${res.error.actionIndex}: ${res.error.message}`);
+				if (failureAria) lines.push("", "ARIA at failure:", failureAria);
+				const content: ToolContent[] = [{ type: "text", text: lines.join("\n") }];
+				if (failurePng) {
+					content.push({ type: "image", data: (failurePng as Buffer).toString("base64"), mimeType: "image/png" });
+				}
+				return { isError: true, content };
+			}
+			lines.push(
+				`dry-run "${scenario.name}": ${res.actions.length} actions ok (${(res.durationMs / 1000).toFixed(1)}s)`,
+			);
+			return { content: [{ type: "text", text: lines.join("\n") }] };
 		},
 	);
 
@@ -455,6 +448,7 @@ export function createMcpServer() {
 				if (rendered.audioMuxed) summary.audioMuxed = true;
 				if (rendered.musicMuxed) summary.musicMuxed = true;
 				if (rendered.vttPath) summary.vttPath = rendered.vttPath;
+				if (rendered.warnings.length) summary.warnings = rendered.warnings;
 				if (rec.timeline.voiceCues?.length) {
 					summary.voiceFindings = lintVoiceCues(
 						rec.timeline.voiceCues,
@@ -633,6 +627,10 @@ export function createMcpServer() {
 				});
 				summary.videoPath = rendered.outputPath;
 				summary.renderMs = rendered.renderMs;
+				if (rendered.audioMuxed) summary.audioMuxed = true;
+				if (rendered.musicMuxed) summary.musicMuxed = true;
+				if (rendered.vttPath) summary.vttPath = rendered.vttPath;
+				if (rendered.warnings.length) summary.warnings = rendered.warnings;
 				const sheet = await reviewSheet(rendered.outputPath, {
 					outDir: dir,
 					marks: res.marksPath,
@@ -667,7 +665,8 @@ export function createMcpServer() {
 		},
 		async ({ target, seconds, outPath }) => {
 			const { videoPath } = resolveVideoTarget(target);
-			const tmp = outPath ? null : path.join(os.tmpdir(), `demoreel-frame-${Date.now()}.png`);
+			const tmpDir = outPath ? null : fs.mkdtempSync(path.join(os.tmpdir(), "demoreel-frame-"));
+			const tmp = tmpDir ? path.join(tmpDir, "frame.png") : null;
 			try {
 				const res = await extractFrame(videoPath, seconds, outPath ?? tmp ?? undefined);
 				const content: ToolContent[] = [
@@ -684,7 +683,7 @@ export function createMcpServer() {
 				if (img) content.push(img);
 				return { content };
 			} finally {
-				if (tmp && fs.existsSync(tmp)) fs.rmSync(tmp, { force: true });
+				if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
 			}
 		},
 	);
@@ -720,9 +719,23 @@ export function createMcpServer() {
 	return server;
 }
 
+/**
+ * Keeps stdout for the protocol: returns a stream that writes to it, and sends every other write (scenario files run in
+ * this process and may print) to stderr.
+ */
+function reserveStdout(): Writable {
+	const write = process.stdout.write.bind(process.stdout);
+	const protocolOut = new Writable({ write: (chunk, _encoding, done) => void write(chunk, done) });
+	process.stdout.on("error", (err) => protocolOut.destroy(err));
+	process.stdout.write = process.stderr.write.bind(process.stderr);
+	// Bun's console does not go through process.stdout.write.
+	console.log = console.info = console.debug = console.error;
+	return protocolOut;
+}
+
 /** Starts the demoreel MCP server over stdio. */
 export async function runMcpServer(): Promise<void> {
 	const server = createMcpServer();
-	const transport = new StdioServerTransport();
+	const transport = new StdioServerTransport(process.stdin, reserveStdout());
 	await server.connect(transport);
 }

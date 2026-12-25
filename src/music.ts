@@ -61,6 +61,31 @@ export function normalizeMusicConfig(input?: MusicInput): MusicConfig | undefine
 	return typeof input === "string" ? { src: input } : { ...input };
 }
 
+/**
+ * Merges a base music config (e.g. from `timeline.json`) with an override (e.g. CLI flags),
+ * clearing conflicting `src` vs `provider`/`prompt` fields so the override cleanly takes over.
+ */
+export function mergeMusicConfig(base?: MusicConfig, override?: MusicConfig): MusicConfig | undefined {
+	if (!base && !override) return undefined;
+	const merged: MusicConfig = { ...base, ...override };
+	if (override) {
+		if ((override.provider || override.prompt) && !override.src) {
+			delete merged.src;
+		} else if (override.src) {
+			delete merged.provider;
+			delete merged.prompt;
+		}
+	}
+	return merged;
+}
+
+/** Derives a sidecar `.vtt` path for any video output path without overwriting the video. */
+export function sidecarVttPath(videoPath: string): string {
+	const p = path.parse(videoPath);
+	const candidate = path.join(p.dir, `${p.ext ? p.name : p.base}.vtt`);
+	return candidate === videoPath ? `${videoPath}.vtt` : candidate;
+}
+
 export function defaultMusicCacheDir(): string {
 	const xdg = process.env.XDG_CACHE_HOME;
 	const base = xdg && xdg.length > 0 ? xdg : path.join(os.homedir(), ".cache");
@@ -328,6 +353,8 @@ export interface MuxAudioOptions {
 	baseDir: string;
 	trims?: TrimRegion[];
 	speeds?: SpeedRegion[];
+	/** Output frame rate, used to match OpenScreen's per-segment frame rounding for trims/speeds. */
+	frameRate?: number;
 	writeVtt?: boolean;
 }
 
@@ -346,7 +373,7 @@ export async function muxAudioTracks(
 		.map((cue) => ({
 			cue,
 			wavPath: path.isAbsolute(cue.audioFile) ? cue.audioFile : path.resolve(opts.baseDir, cue.audioFile),
-			delayMs: Math.max(0, Math.round(sourceToOutputMs(cue.startMs, trims, speeds))),
+			delayMs: Math.max(0, Math.round(sourceToOutputMs(cue.startMs, trims, speeds, opts.frameRate))),
 		}))
 		.filter((entry) => fs.existsSync(entry.wavPath));
 
@@ -422,7 +449,7 @@ export async function muxAudioTracks(
 		filterParts.push("[mout]anull[aout]");
 	}
 
-	const tmpOut = videoPath.replace(/\.mp4$/i, ".audio.tmp.mp4");
+	const tmpOut = `${videoPath}.audio.tmp.mp4`;
 	args.push(
 		"-filter_complex",
 		filterParts.join(";"),
@@ -445,8 +472,8 @@ export async function muxAudioTracks(
 
 	let vttPath: string | undefined;
 	if (hasVoice && opts.writeVtt !== false) {
-		vttPath = videoPath.replace(/\.mp4$/i, ".vtt");
-		fs.writeFileSync(vttPath, buildVoiceVtt(cues, trims, speeds));
+		vttPath = sidecarVttPath(videoPath);
+		fs.writeFileSync(vttPath, buildVoiceVtt(cues, trims, speeds, 8, opts.frameRate));
 	}
 	return { audioMuxed: true, musicMuxed: hasMusic, vttPath };
 }

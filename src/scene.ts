@@ -5,7 +5,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import type { Locator, Page } from "playwright";
+import type { ElementHandle, Frame, Locator, Page } from "playwright";
 import { easeAimed, makePath, mulberry32, type Point, sleep, travelDuration } from "./motion.ts";
 import type {
 	ActionRecord,
@@ -309,6 +309,8 @@ export interface VoiceCueHandle {
 interface Inspected {
 	box: Box;
 	kind: CursorKind;
+	/** Whether the element is visible within its clipped ancestor containers. */
+	inView?: boolean;
 	/** Box of the closest `data-demoreel-zoom` ancestor (incl. the element itself). */
 	anchor?: { box: Box; value: string };
 }
@@ -517,7 +519,7 @@ export class Scene {
 				cause: e,
 			});
 		}
-		const info = await loc.evaluate((el, attr) => {
+		const info = (await loc.evaluate((el, attr) => {
 			const r = el.getBoundingClientRect();
 			const anchorEl = el.closest(`[${attr}]`);
 			const ar = anchorEl?.getBoundingClientRect();
@@ -534,8 +536,45 @@ export class Scene {
 				tag === "summary" ||
 				tag === "select" ||
 				tag === "label";
+			const clip = { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
+			let p: Element | null = el.parentElement;
+			while (p && p !== document.documentElement) {
+				const cs = getComputedStyle(p);
+				const clipX = /(auto|scroll|overlay|hidden|clip)/.test(cs.overflowX);
+				const clipY = /(auto|scroll|overlay|hidden|clip)/.test(cs.overflowY);
+				if (clipX || clipY) {
+					const pr = p.getBoundingClientRect();
+					const sw = (p as HTMLElement).offsetWidth > 0 ? pr.width / (p as HTMLElement).offsetWidth : 1;
+					const sh = (p as HTMLElement).offsetHeight > 0 ? pr.height / (p as HTMLElement).offsetHeight : 1;
+					if (clipX) {
+						const l = pr.left + p.clientLeft * sw;
+						clip.left = Math.max(clip.left, l);
+						clip.right = Math.min(clip.right, l + p.clientWidth * sw);
+					}
+					if (clipY) {
+						const t = pr.top + p.clientTop * sh;
+						clip.top = Math.max(clip.top, t);
+						clip.bottom = Math.min(clip.bottom, t + p.clientHeight * sh);
+					}
+				}
+				p = p.parentElement;
+			}
+			const clipW = clip.right - clip.left;
+			const clipH = clip.bottom - clip.top;
+			const cx = r.left + r.width / 2;
+			const cy = r.top + r.height / 2;
+			const fitX =
+				r.width <= clipW + 1
+					? r.left >= clip.left - 1 && r.right <= clip.right + 1
+					: cx >= clip.left && cx <= clip.right;
+			const fitY =
+				r.height <= clipH + 1
+					? r.top >= clip.top - 1 && r.bottom <= clip.bottom + 1
+					: cy >= clip.top && cy <= clip.bottom;
+			const inView = r.width > 0 && r.height > 0 && clipW > 0 && clipH > 0 && fitX && fitY;
 			return {
 				box: { x: r.x, y: r.y, width: r.width, height: r.height },
+				inView,
 				kind:
 					cursor === "pointer" || (cursor === "auto" && clickable)
 						? "pointer"
@@ -550,25 +589,229 @@ export class Scene {
 							}
 						: undefined,
 			};
-		}, ZOOM_ATTRIBUTE);
-		return info as Inspected;
+		}, ZOOM_ATTRIBUTE)) as Inspected;
+
+		let box = info.box;
+		let anchor = info.anchor;
+		let inView = info.inView ?? true;
+		if (typeof loc.elementHandle === "function") {
+			const handle = await loc.elementHandle();
+			try {
+				for (let f = await handle?.ownerFrame(); f?.parentFrame(); f = f.parentFrame()) {
+					const frameEl = await f.frameElement();
+					try {
+						const o = await frameEl.evaluate((node) => {
+							const e = node as HTMLElement;
+							const r = e.getBoundingClientRect();
+							const c = getComputedStyle(e);
+							const sw = e.offsetWidth > 0 ? r.width / e.offsetWidth : 1;
+							const sh = e.offsetHeight > 0 ? r.height / e.offsetHeight : 1;
+							const padL = Number.parseFloat(c.paddingLeft) || 0;
+							const padT = Number.parseFloat(c.paddingTop) || 0;
+							const padR = Number.parseFloat(c.paddingRight) || 0;
+							const padB = Number.parseFloat(c.paddingBottom) || 0;
+							const x = r.x + (e.clientLeft + padL) * sw;
+							const y = r.y + (e.clientTop + padT) * sh;
+							const cw = Math.max(0, e.clientWidth - padL - padR) * sw;
+							const ch = Math.max(0, e.clientHeight - padT - padB) * sh;
+							return { sw, sh, x, y, cw, ch };
+						});
+						box = {
+							x: o.x + box.x * o.sw,
+							y: o.y + box.y * o.sh,
+							width: box.width * o.sw,
+							height: box.height * o.sh,
+						};
+						if (anchor) {
+							anchor = {
+								...anchor,
+								box: {
+									x: o.x + anchor.box.x * o.sw,
+									y: o.y + anchor.box.y * o.sh,
+									width: anchor.box.width * o.sw,
+									height: anchor.box.height * o.sh,
+								},
+							};
+						}
+						if (
+							box.x < o.x - 1 ||
+							box.x + box.width > o.x + o.cw + 1 ||
+							box.y < o.y - 1 ||
+							box.y + box.height > o.y + o.ch + 1
+						) {
+							inView = false;
+						}
+					} finally {
+						await frameEl.dispose().catch(() => {});
+					}
+				}
+			} finally {
+				await handle?.dispose().catch(() => {});
+			}
+		}
+		return { ...info, box, anchor, inView };
 	}
 
 	private inViewport(box: Box) {
-		return (
-			box.y >= 0 && box.y + box.height <= this.viewport.height && box.x >= 0 && box.x + box.width <= this.viewport.width
-		);
+		const fitX =
+			box.width <= this.viewport.width + 1
+				? box.x >= -1 && box.x + box.width <= this.viewport.width + 1
+				: box.x + box.width / 2 >= 0 && box.x + box.width / 2 <= this.viewport.width;
+		const fitY =
+			box.height <= this.viewport.height + 1
+				? box.y >= -1 && box.y + box.height <= this.viewport.height + 1
+				: box.y + box.height / 2 >= 0 && box.y + box.height / 2 <= this.viewport.height;
+		return fitX && fitY;
 	}
 
 	/** Scrolls the target into view (animated, recorded) if needed and returns its box. */
 	private async prepare(target: Target) {
 		const loc = this.locate(target);
 		let info = await this.inspect(loc, target);
-		if (!this.inViewport(info.box)) {
+		if (info.inView === false || !this.inViewport(info.box)) {
 			await this.scrollTo(loc);
 			info = await this.inspect(loc, target);
+			if ((info.inView === false || !this.inViewport(info.box)) && typeof loc.scrollIntoViewIfNeeded === "function") {
+				await loc.scrollIntoViewIfNeeded().catch(() => {});
+				info = await this.inspect(loc, target);
+			}
 		}
 		return { loc, ...info };
+	}
+
+	/** Verifies the target is enabled and unobstructed at `point` (main-page viewport coords). */
+	private async verifyActionable(
+		loc: Locator,
+		target: Target,
+		point: Point,
+		opts: { requireEnabled?: boolean; checkHit?: boolean },
+	) {
+		if (opts.requireEnabled && typeof loc.isEnabled === "function") {
+			if (!(await loc.isEnabled())) {
+				throw new Error(`target is disabled on ${this.page.url()}: ${describeTarget(target)}`);
+			}
+		}
+		if (!opts.checkHit || typeof loc.elementHandle !== "function") return;
+		const handle = await loc.elementHandle();
+		if (!handle) return;
+		const frameHandles: ElementHandle[] = [];
+		try {
+			for (let f = await handle.ownerFrame(); f?.parentFrame(); f = f.parentFrame()) {
+				frameHandles.unshift(await f.frameElement());
+			}
+			let px = point.x;
+			let py = point.y;
+			for (const frameEl of frameHandles) {
+				const res = await frameEl.evaluate(
+					(node, pt) => {
+						const e = node as HTMLElement;
+						const describe = (el: Element | null) => {
+							if (!el) return "nothing";
+							const tag = el.tagName.toLowerCase();
+							const id = el.id ? `#${el.id}` : "";
+							const cls =
+								typeof el.className === "string" && el.className.trim()
+									? `.${el.className.trim().split(/\s+/).slice(0, 2).join(".")}`
+									: "";
+							return `<${tag}${id}${cls}>`;
+						};
+						let hit = document.elementFromPoint(pt.x, pt.y);
+						while (hit?.shadowRoot) {
+							const inner = hit.shadowRoot.elementFromPoint(pt.x, pt.y);
+							if (!inner || inner === hit) break;
+							hit = inner;
+						}
+						const ok = hit === e || (hit !== null && e.contains(hit));
+						const r = e.getBoundingClientRect();
+						const c = getComputedStyle(e);
+						const sw = e.offsetWidth > 0 ? r.width / e.offsetWidth : 1;
+						const sh = e.offsetHeight > 0 ? r.height / e.offsetHeight : 1;
+						const ox = r.x + (e.clientLeft + (Number.parseFloat(c.paddingLeft) || 0)) * sw;
+						const oy = r.y + (e.clientTop + (Number.parseFloat(c.paddingTop) || 0)) * sh;
+						return { ok, cover: ok ? null : describe(hit), nx: (pt.x - ox) / sw, ny: (pt.y - oy) / sh };
+					},
+					{ x: px, y: py },
+				);
+				if (!res.ok) {
+					throw new Error(
+						`target ${describeTarget(target)} is covered by ${res.cover} at (${Math.round(point.x)}, ${Math.round(point.y)})`,
+					);
+				}
+				px = res.nx;
+				py = res.ny;
+			}
+			const check = await handle.evaluate(
+				(el, pt) => {
+					const describe = (node: Element | null) => {
+						if (!node) return "nothing";
+						const tag = node.tagName.toLowerCase();
+						const id = node.id ? `#${node.id}` : "";
+						const cls =
+							typeof node.className === "string" && node.className.trim()
+								? `.${node.className.trim().split(/\s+/).slice(0, 2).join(".")}`
+								: "";
+						return `<${tag}${id}${cls}>`;
+					};
+					let hit = document.elementFromPoint(pt.x, pt.y);
+					while (hit?.shadowRoot) {
+						const inner = hit.shadowRoot.elementFromPoint(pt.x, pt.y);
+						if (!inner || inner === hit) break;
+						hit = inner;
+					}
+					const isLabelForEl = (node: Element | null): boolean => {
+						const lbl = node?.closest?.("label");
+						return Boolean(lbl && (lbl as HTMLLabelElement).control === el);
+					};
+					const ok = hit === el || (hit !== null && el.contains(hit)) || isLabelForEl(hit);
+					return { ok, cover: ok ? null : describe(hit) };
+				},
+				{ x: px, y: py },
+			);
+			if (!check.ok) {
+				throw new Error(
+					`target ${describeTarget(target)} is covered by ${check.cover} at (${Math.round(point.x)}, ${Math.round(point.y)})`,
+				);
+			}
+		} finally {
+			for (const fh of frameHandles) await fh.dispose().catch(() => {});
+			await handle.dispose().catch(() => {});
+		}
+	}
+
+	/**
+	 * Travels to `target`, re-checks for layout shifts while traveling (re-aiming up to 3 times),
+	 * and verifies the target is enabled and unobstructed before returning.
+	 */
+	private async approachTarget(target: Target, opts: { requireEnabled?: boolean; checkHit?: boolean } = {}) {
+		let info = await this.prepare(target);
+		const startMs = this.now();
+		let arriveMs = startMs;
+		for (let attempt = 0; attempt < 3; attempt++) {
+			const pt = this.aimPoint(info.box);
+			await this.travel(pt, info.box, info.kind);
+			arriveMs = this.now();
+			await sleep(this.ms(this.pacing.aimDwell));
+			if (typeof info.loc.elementHandle !== "function") break;
+			const fresh = await this.inspect(info.loc, target);
+			const shifted =
+				Math.abs(fresh.box.x - info.box.x) > 3 ||
+				Math.abs(fresh.box.y - info.box.y) > 3 ||
+				this.cursor.x < fresh.box.x + 1 ||
+				this.cursor.x > fresh.box.x + fresh.box.width - 1 ||
+				this.cursor.y < fresh.box.y + 1 ||
+				this.cursor.y > fresh.box.y + fresh.box.height - 1;
+			if (!shifted) {
+				info = { loc: info.loc, ...fresh };
+				break;
+			}
+			info = { loc: info.loc, ...fresh };
+			if (info.inView === false || !this.inViewport(info.box)) {
+				await this.scrollTo(info.loc);
+				info = { loc: info.loc, ...(await this.inspect(info.loc, target)) };
+			}
+		}
+		await this.verifyActionable(info.loc, target, this.cursor, opts);
+		return { ...info, startMs, arriveMs };
 	}
 
 	private aimPoint(box: Box): Point {
@@ -688,29 +931,55 @@ export class Scene {
 	async click(target: Target, opts: ActionOptions = {}) {
 		await this.ensureRecording();
 		await sleep(this.ms(this.pacing.beforeAction));
-		const { box, kind, anchor } = await this.prepare(target);
-		const startMs = this.now();
-		const urlBefore = this.page.url();
-		await this.travel(this.aimPoint(box), box, kind);
-		const arriveMs = this.now();
-		await sleep(this.ms(this.pacing.aimDwell));
-		const nav = opts.navigates ? this.page.waitForURL((u) => u.toString() !== urlBefore, { timeout: 15000 }) : null;
-		await this.clickHere();
-		if (nav) await nav;
-		this.record({
-			kind: "click",
-			startMs,
-			arriveMs,
-			box,
-			zoomBox: anchor?.box,
-			zoom: applyZoomAnchor(opts.zoom ?? true, anchor),
-			point: { ...this.cursor },
-			label: opts.label ?? describeTarget(target),
+		const { box, anchor, startMs, arriveMs } = await this.approachTarget(target, {
+			requireEnabled: true,
+			checkHit: true,
 		});
-		await sleep(this.ms(this.pacing.afterClick));
-		if (opts.navigates || this.page.url() !== urlBefore) {
-			await this.page.waitForLoadState("load");
-			this.cursorBox = null;
+		const urlBefore = this.page.url();
+		let navAtMs: number | null = null;
+		const onNav = (frame: Frame) => {
+			if (frame === this.page.mainFrame() && navAtMs === null) {
+				navAtMs = this.now();
+			}
+		};
+		const hasEvents = typeof this.page.on === "function" && typeof this.page.off === "function";
+		if (hasEvents) this.page.on("framenavigated", onNav);
+		try {
+			const nav = opts.navigates ? this.page.waitForURL((u) => u.toString() !== urlBefore, { timeout: 15000 }) : null;
+			await this.clickHere();
+			const clickEndMs = this.now();
+			this.record({
+				kind: "click",
+				startMs,
+				arriveMs,
+				endMs: clickEndMs,
+				box,
+				zoomBox: anchor?.box,
+				zoom: applyZoomAnchor(opts.zoom ?? true, anchor),
+				point: { ...this.cursor },
+				label: opts.label ?? describeTarget(target),
+			});
+			if (nav) await nav;
+			if (!opts.navigates) {
+				await sleep(this.ms(this.pacing.afterClick));
+			}
+			if (opts.navigates || navAtMs !== null || this.page.url() !== urlBefore) {
+				const navStart = navAtMs ?? this.now();
+				await this.page.waitForLoadState("load");
+				this.cursorBox = null;
+				this.record({
+					kind: "goto",
+					startMs: navStart,
+					arriveMs: navStart,
+					endMs: this.now(),
+					label: this.page.url(),
+				});
+				if (opts.navigates) {
+					await sleep(this.ms(this.pacing.afterClick));
+				}
+			}
+		} finally {
+			if (hasEvents) this.page.off("framenavigated", onNav);
 		}
 	}
 
@@ -724,11 +993,10 @@ export class Scene {
 	) {
 		await this.ensureRecording();
 		await sleep(this.ms(this.pacing.beforeAction));
-		const { loc, box, kind, anchor } = await this.prepare(target);
-		const startMs = this.now();
-		await this.travel(this.aimPoint(box), box, kind);
-		const arriveMs = this.now();
-		await sleep(this.ms(this.pacing.aimDwell));
+		const { loc, box, anchor, startMs, arriveMs } = await this.approachTarget(target, {
+			requireEnabled: true,
+			checkHit: true,
+		});
 		await this.showClickRipple(this.cursor);
 		this.sample("click");
 		await loc.selectOption(value);
@@ -830,12 +1098,11 @@ export class Scene {
 	async type(target: Target, text: string, opts: ActionOptions & { clear?: boolean } = {}) {
 		await this.ensureRecording();
 		await sleep(this.ms(this.pacing.beforeAction));
-		const { loc, box, kind, anchor } = await this.prepare(target);
-		const startMs = this.now();
-		await this.travel(this.aimPoint(box), box, kind);
-		const arriveMs = this.now();
+		const { loc, box, anchor, startMs, arriveMs } = await this.approachTarget(target, {
+			requireEnabled: true,
+			checkHit: true,
+		});
 		const point = { ...this.cursor };
-		await sleep(this.ms(this.pacing.aimDwell));
 		await this.clickHere();
 		if (opts.clear) await loc.fill("");
 		await sleep(this.ms(180));
@@ -914,11 +1181,117 @@ export class Scene {
 	}
 
 	private async scrollTo(loc: Locator, duration?: number) {
-		const delta = await loc.evaluate((el) => {
-			const r = el.getBoundingClientRect();
-			return r.top + r.height / 2 - window.innerHeight * 0.45;
-		});
-		await this.animateScroll(loc, delta, duration);
+		const startMs = this.now();
+		const scrollTargetInOwnFrame = async (
+			el: Element,
+			opts: { durOverride: number | null; speed: number; fast: boolean },
+		) => {
+			const html = document.documentElement;
+			const docScroller = document.scrollingElement ?? html;
+			const isScrollY = (n: Element) => {
+				const s = getComputedStyle(n);
+				return /(auto|scroll|overlay)/.test(s.overflowY) && n.scrollHeight > n.clientHeight + 1;
+			};
+			const isScrollX = (n: Element) => {
+				const s = getComputedStyle(n);
+				return /(auto|scroll|overlay)/.test(s.overflowX) && n.scrollWidth > n.clientWidth + 1;
+			};
+			// Collect scrollable ancestors from innermost to outermost, ending with the document scroller.
+			const scrollers: Element[] = [];
+			let cur: Element | null = el.parentElement;
+			while (cur && cur !== document.body && cur !== html) {
+				if (isScrollY(cur) || isScrollX(cur)) scrollers.push(cur);
+				cur = cur.parentElement;
+			}
+			scrollers.push(docScroller);
+
+			const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
+			for (const scroller of scrollers) {
+				const isDoc = scroller === docScroller || scroller === html || scroller === document.body;
+				const r = el.getBoundingClientRect();
+				let dx = 0;
+				let dy = 0;
+				if (isDoc) {
+					const canY = scroller.scrollHeight > scroller.clientHeight + 1;
+					const canX = scroller.scrollWidth > scroller.clientWidth + 1;
+					if (canY && (r.top < 0 || r.bottom > window.innerHeight)) {
+						dy = r.top + r.height / 2 - window.innerHeight * 0.45;
+					}
+					if (canX && (r.left < 0 || r.right > window.innerWidth)) {
+						dx = r.left + r.width / 2 - window.innerWidth * 0.5;
+					}
+				} else {
+					const sr = scroller.getBoundingClientRect();
+					const sx = (scroller as HTMLElement).offsetWidth > 0 ? sr.width / (scroller as HTMLElement).offsetWidth : 1;
+					const sy =
+						(scroller as HTMLElement).offsetHeight > 0 ? sr.height / (scroller as HTMLElement).offsetHeight : 1;
+					const cLeft = sr.left + scroller.clientLeft * sx;
+					const cTop = sr.top + scroller.clientTop * sy;
+					const cWidth = scroller.clientWidth * sx;
+					const cHeight = scroller.clientHeight * sy;
+					if (isScrollY(scroller) && (r.top < cTop || r.bottom > cTop + cHeight)) {
+						dy = (r.top + r.height / 2 - (cTop + cHeight * 0.5)) / sy;
+					}
+					if (isScrollX(scroller) && (r.left < cLeft || r.right > cLeft + cWidth)) {
+						dx = (r.left + r.width / 2 - (cLeft + cWidth * 0.5)) / sx;
+					}
+				}
+				const fromX = scroller.scrollLeft;
+				const fromY = scroller.scrollTop;
+				const maxX = Math.max(0, scroller.scrollWidth - scroller.clientWidth);
+				const maxY = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+				const toX = Math.max(0, Math.min(maxX, fromX + dx));
+				const toY = Math.max(0, Math.min(maxY, fromY + dy));
+				const moveDist = Math.hypot(toX - fromX, toY - fromY);
+				if (moveDist < 1) continue;
+
+				const prevHtmlBehavior = html.style.scrollBehavior;
+				const prevScrollerBehavior = (scroller as HTMLElement).style.scrollBehavior;
+				html.style.scrollBehavior = "auto";
+				(scroller as HTMLElement).style.scrollBehavior = "auto";
+				const baseDur = opts.durOverride ?? Math.min(1600, Math.max(500, 380 + moveDist * 0.6));
+				const dur = opts.fast ? 0 : baseDur / opts.speed;
+				if (dur <= 0) {
+					scroller.scrollLeft = toX;
+					scroller.scrollTop = toY;
+				} else {
+					await new Promise<void>((resolve) => {
+						const t0 = performance.now();
+						const step = () => {
+							const t = Math.min(1, (performance.now() - t0) / dur);
+							const k = ease(t);
+							scroller.scrollLeft = fromX + (toX - fromX) * k;
+							scroller.scrollTop = fromY + (toY - fromY) * k;
+							if (t < 1) requestAnimationFrame(step);
+							else resolve();
+						};
+						requestAnimationFrame(step);
+					});
+				}
+				html.style.scrollBehavior = prevHtmlBehavior;
+				(scroller as HTMLElement).style.scrollBehavior = prevScrollerBehavior;
+			}
+		};
+		const evalOpts = { durOverride: duration ?? null, speed: this.pacing.speed, fast: this.fast };
+		await loc.evaluate(scrollTargetInOwnFrame, evalOpts);
+		// If the target lives inside an iframe, also scroll enclosing frame elements into view.
+		if (typeof loc.elementHandle === "function") {
+			const handle = await loc.elementHandle();
+			try {
+				for (let f = await handle?.ownerFrame(); f?.parentFrame(); f = f.parentFrame()) {
+					const frameEl = await f.frameElement();
+					try {
+						await frameEl.evaluate(scrollTargetInOwnFrame, evalOpts);
+					} finally {
+						await frameEl.dispose().catch(() => {});
+					}
+				}
+			} finally {
+				await handle?.dispose().catch(() => {});
+			}
+		}
+		this.cursorBox = null;
+		this.record({ kind: "scroll", startMs, arriveMs: startMs });
 	}
 
 	private async animateScroll(loc: Locator | null, delta: number, duration?: number) {

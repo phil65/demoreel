@@ -245,12 +245,13 @@ export function buildVoiceVtt(
 	trims: TrimRegion[] = [],
 	speeds: SpeedRegion[] = [],
 	wordsPerCue = 8,
+	frameRate?: number,
 ): string {
 	const lines: string[] = ["WEBVTT", ""];
 	const chunkSize = Math.max(1, wordsPerCue);
 
 	for (const cue of cues) {
-		const outStart = Math.max(0, Math.round(sourceToOutputMs(cue.startMs, trims, speeds)));
+		const outStart = Math.max(0, Math.round(sourceToOutputMs(cue.startMs, trims, speeds, frameRate)));
 		if (cue.timings.length === 0) {
 			lines.push(`${formatVttTimestamp(outStart)} --> ${formatVttTimestamp(outStart + cue.durationMs)}`);
 			lines.push(cue.text.trim());
@@ -313,7 +314,7 @@ export async function muxVoiceTrack(
 	videoPath: string,
 	cues: VoiceCue[],
 	baseDir: string,
-	opts: { trims?: TrimRegion[]; speeds?: SpeedRegion[]; writeVtt?: boolean } = {},
+	opts: { trims?: TrimRegion[]; speeds?: SpeedRegion[]; frameRate?: number; writeVtt?: boolean } = {},
 ): Promise<{ audioMuxed: boolean; vttPath?: string }> {
 	if (cues.length === 0) return { audioMuxed: false };
 	const trims = opts.trims ?? [];
@@ -323,7 +324,7 @@ export async function muxVoiceTrack(
 		.map((cue) => ({
 			cue,
 			wavPath: path.isAbsolute(cue.audioFile) ? cue.audioFile : path.resolve(baseDir, cue.audioFile),
-			delayMs: Math.max(0, Math.round(sourceToOutputMs(cue.startMs, trims, speeds))),
+			delayMs: Math.max(0, Math.round(sourceToOutputMs(cue.startMs, trims, speeds, opts.frameRate))),
 		}))
 		.filter((entry) => fs.existsSync(entry.wavPath));
 
@@ -350,7 +351,7 @@ export async function muxVoiceTrack(
 		);
 	}
 
-	const tmpOut = videoPath.replace(/\.mp4$/i, ".voiced.tmp.mp4");
+	const tmpOut = `${videoPath}.voiced.tmp.mp4`;
 	args.push(
 		"-filter_complex",
 		filterParts.join(";"),
@@ -373,8 +374,10 @@ export async function muxVoiceTrack(
 
 	let vttPath: string | undefined;
 	if (opts.writeVtt !== false) {
-		vttPath = videoPath.replace(/\.mp4$/i, ".vtt");
-		fs.writeFileSync(vttPath, buildVoiceVtt(cues, trims, speeds));
+		const p = path.parse(videoPath);
+		const candidate = path.join(p.dir, `${p.ext ? p.name : p.base}.vtt`);
+		vttPath = candidate === videoPath ? `${videoPath}.vtt` : candidate;
+		fs.writeFileSync(vttPath, buildVoiceVtt(cues, trims, speeds, 8, opts.frameRate));
 	}
 	return { audioMuxed: true, vttPath };
 }
@@ -388,12 +391,13 @@ export function lintVoiceCues(
 	outputDurationMs: number,
 	trims: TrimRegion[] = [],
 	speeds: SpeedRegion[] = [],
+	frameRate?: number,
 ): VoiceFinding[] {
 	if (cues.length === 0) return [];
 	const findings: VoiceFinding[] = [];
 	const mapped = cues
 		.map((cue) => {
-			const outStart = Math.round(sourceToOutputMs(cue.startMs, trims, speeds));
+			const outStart = Math.round(sourceToOutputMs(cue.startMs, trims, speeds, frameRate));
 			return { cue, outStart, outEnd: outStart + cue.durationMs };
 		})
 		.sort((a, b) => a.outStart - b.outStart);
@@ -506,16 +510,17 @@ export function formatVoiceSummary(
 	outputDurationMs: number,
 	trims: TrimRegion[] = [],
 	speeds: SpeedRegion[] = [],
+	frameRate?: number,
 ): string {
 	if (cues.length === 0) return "";
-	const findings = lintVoiceCues(cues, outputDurationMs, trims, speeds);
+	const findings = lintVoiceCues(cues, outputDurationMs, trims, speeds, frameRate);
 	const totalSpokenMs = cues.reduce((s, c) => s + c.durationMs, 0);
 	const pct = outputDurationMs > 0 ? Math.round((totalSpokenMs / outputDurationMs) * 100) : 0;
 	const lines: string[] = [
 		`Voiceover: ${cues.length} cues, ${(totalSpokenMs / 1000).toFixed(1)}s spoken / ${(outputDurationMs / 1000).toFixed(1)}s video (${pct}%)`,
 	];
 	for (const cue of cues) {
-		const outStart = Math.max(0, Math.round(sourceToOutputMs(cue.startMs, trims, speeds)));
+		const outStart = Math.max(0, Math.round(sourceToOutputMs(cue.startMs, trims, speeds, frameRate)));
 		const act = cue.actionDurationMs !== undefined ? ` [actions ${(cue.actionDurationMs / 1000).toFixed(1)}s]` : "";
 		lines.push(
 			`  ${cue.id} ${(outStart / 1000).toFixed(1)}s–${((outStart + cue.durationMs) / 1000).toFixed(1)}s (${(cue.durationMs / 1000).toFixed(1)}s)${act}: "${cue.text}"`,

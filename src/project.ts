@@ -5,7 +5,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { applyCamera, boxToStage, stageLayout, type StageLayout } from "./layout.ts";
+import { applyCamera, boxToStage, clipRect, normalizeCrop, stageLayout, type StageLayout } from "./layout.ts";
 import type {
 	ActionRecord,
 	ArrowAnnotation,
@@ -274,7 +274,26 @@ export function blurAnnotations(
 ) {
 	const z0 = opts.startZIndex ?? 1;
 	const overlayBlurs = blurs.filter((b) => b.mode !== "dom");
-	return overlayBlurs.map((b, i) => {
+	const out: Array<{
+		id: string;
+		startMs: number;
+		endMs: number;
+		type: "blur";
+		content: string;
+		position: { x: number; y: number };
+		size: { width: number; height: number };
+		style: typeof DEFAULT_BASE_STYLE;
+		zIndex: number;
+		blurData: {
+			type: "blur" | "mosaic";
+			shape: "rectangle" | "oval";
+			color: "black" | "white";
+			intensity: number;
+			blockSize: number;
+			freehandPoints: Array<{ x: number; y: number }>;
+		};
+	}> = [];
+	for (const b of overlayBlurs) {
 		const endMs = b.endMs === "end" ? Math.max(b.startMs + 100, opts.durationMs) : b.endMs;
 		let x: number;
 		let y: number;
@@ -290,7 +309,8 @@ export function blurAnnotations(
 				width: b.box.width + pad * 2,
 				height: b.box.height + pad * 2,
 			};
-			const rawStage = boxToStage(opts.layout, opts.viewport, padded);
+			const rawStage = clipRect(boxToStage(opts.layout, opts.viewport, padded), opts.layout.video);
+			if (!rawStage) continue;
 			const sampleT = Math.min(endMs, b.startMs + Math.min(350, (endMs - b.startMs) / 2));
 			const stage = opts.zoomRegions?.length ? applyCamera(rawStage, opts.zoomRegions, sampleT) : rawStage;
 			x = stage.x * 100;
@@ -303,8 +323,9 @@ export function blurAnnotations(
 			width = 20;
 			height = 10;
 		}
-		return {
-			id: `blur-${i + 1}`,
+		const idx = out.length;
+		out.push({
+			id: `blur-${idx + 1}`,
 			startMs: Math.round(b.startMs),
 			endMs: Math.round(endMs),
 			type: "blur" as const,
@@ -312,7 +333,7 @@ export function blurAnnotations(
 			position: { x: clampPct(x), y: clampPct(y) },
 			size: { width: clampPct(width, 1, 100), height: clampPct(height, 1, 100) },
 			style: { ...DEFAULT_BASE_STYLE },
-			zIndex: z0 + i,
+			zIndex: z0 + idx,
 			blurData: {
 				type: b.type ?? "blur",
 				shape: b.shape ?? "rectangle",
@@ -321,8 +342,9 @@ export function blurAnnotations(
 				blockSize: Math.min(48, Math.max(4, b.blockSize ?? 12)),
 				freehandPoints: DEFAULT_BLUR_FREEHAND_POINTS.map((p) => ({ ...p })),
 			},
-		};
-	});
+		});
+	}
+	return out;
 }
 
 /** Where the arrow of scene.ts is drawn in the page, in viewport px (without `cssZoom`). */
@@ -390,22 +412,36 @@ export function arrowAnnotations(
 	opts: { viewport: Viewport; layout: StageLayout; zoomRegions?: ZoomRegion[]; startZIndex?: number },
 ) {
 	const z0 = opts.startZIndex ?? 1;
-	const overlayArrows = arrows.filter((a) => a.mode !== "dom");
-	return overlayArrows.map((a, i) => {
+	const out: Array<{
+		id: string;
+		startMs: number;
+		endMs: number;
+		type: "figure";
+		content: string;
+		position: { x: number; y: number };
+		size: { width: number; height: number };
+		style: typeof DEFAULT_BASE_STYLE;
+		zIndex: number;
+		figureData: { arrowDirection: ArrowDirection; color: string; strokeWidth: number };
+	}> = [];
+	for (const a of arrows) {
+		if (a.mode === "dom") continue;
 		const sizePct = Math.min(40, Math.max(3, a.size ?? 9));
 		let rect: { x: number; y: number; width: number; height: number };
 		if (a.rect) {
 			rect = a.rect;
 		} else if (a.box) {
-			const rawStage = boxToStage(opts.layout, opts.viewport, a.box);
+			const rawStage = clipRect(boxToStage(opts.layout, opts.viewport, a.box), opts.layout.video);
+			if (!rawStage) continue;
 			const sampleT = Math.min(a.endMs, a.startMs + Math.min(350, (a.endMs - a.startMs) / 2));
 			const stage = opts.zoomRegions?.length ? applyCamera(rawStage, opts.zoomRegions, sampleT) : rawStage;
 			rect = arrowRectForTarget(stage, a.direction, sizePct);
 		} else {
 			rect = { x: 45, y: 45, width: sizePct, height: sizePct };
 		}
-		return {
-			id: `arrow-${i + 1}`,
+		const idx = out.length;
+		out.push({
+			id: `arrow-${idx + 1}`,
 			startMs: Math.round(a.startMs),
 			endMs: Math.round(a.endMs),
 			type: "figure" as const,
@@ -413,14 +449,15 @@ export function arrowAnnotations(
 			position: { x: clampPct(rect.x), y: clampPct(rect.y) },
 			size: { width: clampPct(rect.width, 1, 100), height: clampPct(rect.height, 1, 100) },
 			style: { ...DEFAULT_BASE_STYLE },
-			zIndex: z0 + i,
+			zIndex: z0 + idx,
 			figureData: {
 				arrowDirection: a.direction,
 				color: a.color ?? "#ffcc00",
 				strokeWidth: a.strokeWidth ?? 4,
 			},
-		};
-	});
+		});
+	}
+	return out;
 }
 
 /** Converts recorded `ImageAnnotation`s (and optional `look.watermark`) into OpenScreen `type: "image"` regions. */
@@ -471,15 +508,6 @@ export function imageAnnotations(
 			zIndex: z0 + i,
 		};
 	});
-}
-
-function normalizeCrop(crop?: CropRegion): CropRegion {
-	if (!crop) return { x: 0, y: 0, width: 1, height: 1 };
-	const x = Math.min(0.95, Math.max(0, crop.x));
-	const y = Math.min(0.95, Math.max(0, crop.y));
-	const width = Math.min(1 - x, Math.max(0.05, crop.width));
-	const height = Math.min(1 - y, Math.max(0.05, crop.height));
-	return { x, y, width, height };
 }
 
 export interface BuildProjectOptions {
