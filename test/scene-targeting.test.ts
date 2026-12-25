@@ -264,4 +264,143 @@ describe.skipIf(!hasChromium)("Scene targeting, scrolling, iframes, actionabilit
 		},
 		60_000,
 	);
+
+	it("aims at the visible part of wrapped and cut-off links, also in an iframe", async () => {
+		const wrapped = `<p style="width:300px;font:16px/40px sans-serif">Some words in front of it, then: <a id=t href="#x">read the documentation page</a> and more.</p>`;
+		const cases = {
+			wrapped,
+			ellipsis: `<div style="width:120px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis"><a id=t href="#x">quarterly-report-final-version-2026-with-appendix-and-notes.pdf</a></div>`,
+			clipped: `<div style="height:30px;overflow:hidden"><button id=t style="height:200px">tall</button></div>`,
+			iframe: wrapped,
+		};
+		for (const [name, body] of Object.entries(cases)) {
+			let hit = "";
+			const res = await dryRunScenario({
+				name,
+				viewport: { width: 640, height: 360 },
+				async run(scene) {
+					const target = name === "iframe" ? scene.page.frameLocator("iframe").locator("#t") : scene.page.locator("#t");
+					await scene.goto(
+						`data:text/html,${encodeURIComponent(name === "iframe" ? `<iframe width=500 height=250 srcdoc='${body}'></iframe>` : body)}`,
+					);
+					await target.evaluate((el) => {
+						el.addEventListener("click", (e) => {
+							e.preventDefault();
+							el.setAttribute("data-hit", el.id);
+						});
+					});
+					await scene.click(target);
+					hit = (await target.getAttribute("data-hit")) ?? "nothing";
+				},
+			});
+			expect(res.ok, `${name}: ${res.error?.message}`).toBe(true);
+			expect(hit, name).toBe("t");
+		}
+	});
+
+	it("click({ navigates: true }) waits for the new page, also when it has the same address", async () => {
+		let posts = 0;
+		const srv = http.createServer((q, r) => {
+			if (q.method === "POST") posts++;
+			const body = `<p id=n>${posts} saved</p><form method=post><button id=save>Save</button></form>`;
+			const spa = `<button id=tab onclick="setTimeout(()=>{history.pushState(0,'','/tab');n.textContent='tab'},200)">Tab</button>`;
+			setTimeout(() => r.writeHead(200, { "content-type": "text/html" }).end(body + spa), 200);
+		});
+		await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+		const seen: (string | null)[] = [];
+		try {
+			const res = await dryRunScenario({
+				name: "same-address",
+				viewport: { width: 640, height: 360 },
+				async run(scene) {
+					await scene.goto(`http://127.0.0.1:${(srv.address() as { port: number }).port}/`);
+					for (const target of ["#save", "#save", "#tab"]) {
+						await scene.click(target, { navigates: true });
+						seen.push(await scene.page.locator("#n").textContent());
+					}
+				},
+			});
+			expect(res.error).toBeUndefined();
+			expect(seen).toEqual(["1 saved", "2 saved", "tab"]);
+			expect(res.actions.filter((a) => a.kind === "goto")).toHaveLength(3);
+		} finally {
+			srv.closeAllConnections();
+			srv.close();
+		}
+	});
+
+	it("scroll({ by }) scrolls what scrolls in place of the page, and records nothing if nothing moved", async () => {
+		const long = `<div style="height:2000px">content</div>`;
+		const pages: Record<string, [string, string | null]> = {
+			document: [long, "html"],
+			"fixed shell": [
+				`<style>body{height:100vh;overflow:hidden;display:flex}</style><nav style="width:100px;overflow:auto">${long}</nav><main style="flex:1;overflow:auto">${long}</main>`,
+				"main",
+			],
+			"scrolling body": [
+				`<style>html{height:100%;overflow:hidden}body{height:100%;overflow:auto}</style>${long}`,
+				"body",
+			],
+			"cursor over an empty part": [
+				`<main style="width:200px;height:200px;overflow:auto">${long}</main><aside style="width:50px;height:50px;overflow:auto">${long}</aside>`,
+				"main",
+			],
+			"short page": ["short", null],
+		};
+		for (const [name, [body, scroller]] of Object.entries(pages)) {
+			let moved: string[] = [];
+			const res = await dryRunScenario({
+				name: "scroll-by",
+				viewport: { width: 640, height: 360 },
+				async run(scene) {
+					await scene.goto(`data:text/html,${encodeURIComponent(`<!doctype html><body style="margin:0">${body}`)}`);
+					await scene.scroll({ by: 600 });
+					moved = await scene.page.evaluate(() =>
+						[...document.querySelectorAll("*")].filter((e) => e.scrollTop === 600).map((e) => e.localName),
+					);
+				},
+			});
+			expect(res.error, name).toBeUndefined();
+			expect(moved, name).toEqual(scroller ? [scroller] : []);
+			expect(res.actions.filter((a) => a.kind === "scroll").length, name).toBe(scroller ? 1 : 0);
+		}
+	});
+
+	it("scrolls a target away from a sticky header or a fixed footer, but not below a dialog", async () => {
+		const bar = (style: string) =>
+			`<div style="left:0;width:100%;height:80px;background:#ccc;z-index:1;${style}">bar</div>`;
+		const content = `<div style="height:1000px"></div><button id=t style="display:block;height:30px">Go</button><div style="height:1000px"></div>`;
+		const header = bar("position:sticky;top:0") + content;
+		const pages: Record<string, [string, number]> = {
+			"sticky header": [header, 1050],
+			"header in a container": [`<main style="height:360px;overflow:auto">${header}</main>`, 1050],
+			"fixed footer": [content + bar("position:fixed;bottom:0"), 700],
+			dialog: [
+				content + `<dialog id=d style="position:fixed;inset:0;margin:0;width:100%;height:100%">Hi</dialog>`,
+				900,
+			],
+		};
+		for (const [name, [body, top]] of Object.entries(pages)) {
+			let hits = 0;
+			const res = await dryRunScenario({
+				name: "bar",
+				viewport: { width: 640, height: 360 },
+				async run(scene) {
+					await scene.goto(`data:text/html,${encodeURIComponent(`<!doctype html><body style="margin:0">${body}`)}`);
+					await scene.page.evaluate((y) => {
+						(document.querySelector("main") ?? document.documentElement).scrollTop = y;
+						document.querySelector("dialog")?.showModal();
+						document.getElementById("t")!.onclick = () => document.body.setAttribute("data-hits", "1");
+					}, top);
+					await scene.click("#t").finally(async () => {
+						hits = Number(await scene.page.locator("body").getAttribute("data-hits"));
+					});
+				},
+			});
+			const ok = name !== "dialog";
+			expect(res.ok, `${name}: ${res.error?.message}`).toBe(ok);
+			expect(hits, name).toBe(ok ? 1 : 0);
+			expect(res.actions.filter((a) => a.kind === "scroll").length, name).toBe(ok ? 1 : 0);
+		}
+	});
 });
