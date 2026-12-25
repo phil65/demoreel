@@ -1,13 +1,25 @@
 /**
  * Geometry of OpenScreen's composite: where the recording sits on the output canvas ("stage")
- * and how a zoom region transforms it. Mirrors frameRenderer.ts::updateLayout (padding),
+ * and how a zoom region transforms it. Mirrors frameRenderer.ts::updateLayout (padding + crop),
  * compositeLayout.ts::centerRect, focusUtils.ts::clampFocusToScale and
- * zoomTransform.ts::computeZoomTransform for the no-webcam, no-crop case demoreel writes.
+ * zoomTransform.ts::computeZoomTransform for the no-webcam case demoreel writes.
  */
-import type { Box, Depth, Viewport, ZoomRegion } from "./types.ts";
+import type { Box, CropRegion, Depth, Viewport, ZoomRegion } from "./types.ts";
 
 /** OpenScreen ZOOM_DEPTH_SCALES (src/components/video-editor/types.ts). */
 export const DEPTH_SCALES: Record<Depth, number> = { 1: 1.25, 2: 1.5, 3: 1.8, 4: 2.2, 5: 3.5, 6: 5.0 };
+
+export const DEFAULT_CROP: CropRegion = { x: 0, y: 0, width: 1, height: 1 };
+
+/** Clamps a normalised crop region to OpenScreen's valid limits. */
+export function normalizeCrop(crop?: CropRegion): CropRegion {
+	if (!crop) return { ...DEFAULT_CROP };
+	const x = Math.min(0.95, Math.max(0, crop.x));
+	const y = Math.min(0.95, Math.max(0, crop.y));
+	const width = Math.min(1 - x, Math.max(0.05, crop.width));
+	const height = Math.min(1 - y, Math.max(0.05, crop.height));
+	return { x, y, width, height };
+}
 
 /** A rectangle in stage-normalised coordinates (0-1 of the output canvas). */
 export interface NormRect {
@@ -20,8 +32,10 @@ export interface NormRect {
 export interface StageLayout {
 	/** Output canvas aspect ratio (width / height). */
 	aspect: number;
-	/** The recording's rectangle on the stage, normalised. */
+	/** The (cropped) recording's rectangle on the stage, normalised. */
 	video: NormRect;
+	/** Normalised crop region applied to the recording (defaults to full frame). */
+	crop?: CropRegion;
 }
 
 export function aspectValue(aspectRatio: string, video: Viewport): number {
@@ -31,30 +45,64 @@ export function aspectValue(aspectRatio: string, video: Viewport): number {
 	return Number(m[1]) / Number(m[2]);
 }
 
-/** Where the (uncropped) recording lands on the output canvas, for a padding of 0-100. */
-export function stageLayout(video: Viewport, opts: { padding: number; aspectRatio: string }): StageLayout {
-	const aspect = aspectValue(opts.aspectRatio, video);
+/** Where the (optionally cropped) recording lands on the output canvas, for a padding of 0-100. */
+export function stageLayout(
+	video: Viewport,
+	opts: { padding: number; aspectRatio: string; crop?: CropRegion },
+): StageLayout {
+	const crop = normalizeCrop(opts.crop);
+	const effVideo: Viewport = { width: video.width * crop.width, height: video.height * crop.height };
+	const aspect = aspectValue(opts.aspectRatio, effVideo);
 	const paddingScale = 1 - (Math.min(100, Math.max(0, opts.padding)) / 100) * 0.4;
 	// Work on a canvas of height 1 and width `aspect`.
 	const maxW = aspect * paddingScale;
 	const maxH = paddingScale;
-	const scale = Math.min(maxW / video.width, maxH / video.height);
-	const w = (video.width * scale) / aspect;
-	const h = video.height * scale;
-	return { aspect, video: { x: (1 - w) / 2, y: (1 - h) / 2, w, h } };
+	const scale = Math.min(maxW / effVideo.width, maxH / effVideo.height);
+	const w = (effVideo.width * scale) / aspect;
+	const h = effVideo.height * scale;
+	return { aspect, video: { x: (1 - w) / 2, y: (1 - h) / 2, w, h }, crop };
 }
 
-/** Viewport px -> stage-normalised point. */
+/** Viewport px -> stage-normalised point (accounting for `layout.crop`). */
 export function toStage(layout: StageLayout, vp: Viewport, p: { x: number; y: number }) {
+	const crop = layout.crop ?? DEFAULT_CROP;
+	const nx = (p.x / vp.width - crop.x) / crop.width;
+	const ny = (p.y / vp.height - crop.y) / crop.height;
 	return {
-		x: layout.video.x + (p.x / vp.width) * layout.video.w,
-		y: layout.video.y + (p.y / vp.height) * layout.video.h,
+		x: layout.video.x + nx * layout.video.w,
+		y: layout.video.y + ny * layout.video.h,
 	};
 }
 
 export function boxToStage(layout: StageLayout, vp: Viewport, b: Box): NormRect {
+	const crop = layout.crop ?? DEFAULT_CROP;
 	const a = toStage(layout, vp, b);
-	return { x: a.x, y: a.y, w: (b.width / vp.width) * layout.video.w, h: (b.height / vp.height) * layout.video.h };
+	return {
+		x: a.x,
+		y: a.y,
+		w: (b.width / (vp.width * crop.width)) * layout.video.w,
+		h: (b.height / (vp.height * crop.height)) * layout.video.h,
+	};
+}
+
+/** Clips a viewport pixel box to the active crop region; null if completely outside. */
+export function clipBoxToCrop(box: Box, vp: Viewport, crop?: CropRegion): Box | null {
+	const c = crop ?? DEFAULT_CROP;
+	const x0 = Math.max(box.x, c.x * vp.width);
+	const y0 = Math.max(box.y, c.y * vp.height);
+	const x1 = Math.min(box.x + box.width, (c.x + c.width) * vp.width);
+	const y1 = Math.min(box.y + box.height, (c.y + c.height) * vp.height);
+	if (x1 - x0 <= 1e-4 || y1 - y0 <= 1e-4) return null;
+	return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+}
+
+/** Whether a viewport pixel point falls inside the active crop region. */
+export function pointInCrop(p: { x: number; y: number }, vp: Viewport, crop?: CropRegion): boolean {
+	const c = crop ?? DEFAULT_CROP;
+	const eps = 1e-6;
+	const nx = p.x / vp.width;
+	const ny = p.y / vp.height;
+	return nx >= c.x - eps && nx <= c.x + c.width + eps && ny >= c.y - eps && ny <= c.y + c.height + eps;
 }
 
 /** OpenScreen clamps the focus so a zoomed view never leaves the stage. */
@@ -71,14 +119,19 @@ export function zoomRect(r: NormRect, depth: Depth, focus: { cx: number; cy: num
 	return { x: 0.5 + (r.x - f.cx) * s, y: 0.5 + (r.y - f.cy) * s, w: r.w * s, h: r.h * s };
 }
 
-/** Clips a rect to the unit square; null if nothing is left. */
-export function clipUnit(r: NormRect): NormRect | null {
-	const x0 = Math.max(0, r.x);
-	const y0 = Math.max(0, r.y);
-	const x1 = Math.min(1, r.x + r.w);
-	const y1 = Math.min(1, r.y + r.h);
+/** Clips `r` to `bounds`; null if nothing is left. */
+export function clipRect(r: NormRect, bounds: NormRect): NormRect | null {
+	const x0 = Math.max(bounds.x, r.x);
+	const y0 = Math.max(bounds.y, r.y);
+	const x1 = Math.min(bounds.x + bounds.w, r.x + r.w);
+	const y1 = Math.min(bounds.y + bounds.h, r.y + r.h);
 	if (x1 - x0 <= 1e-4 || y1 - y0 <= 1e-4) return null;
 	return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+
+/** Clips a rect to the unit square; null if nothing is left. */
+export function clipUnit(r: NormRect): NormRect | null {
+	return clipRect(r, { x: 0, y: 0, w: 1, h: 1 });
 }
 
 const ZOOM_IN_BEFORE_MS = 1022;
