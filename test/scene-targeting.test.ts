@@ -6,6 +6,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { launchChromium } from "../src/env.ts";
 import { dryRunScenario, recordScenario } from "../src/record.ts";
+import type { Scene } from "../src/scene.ts";
 
 const hasChromium = await launchChromium()
 	.then(async (b) => {
@@ -204,5 +205,63 @@ describe.skipIf(!hasChromium)("Scene targeting, scrolling, iframes, actionabilit
 			}
 		},
 		20_000,
+	);
+
+	it.skipIf(!hasFfmpeg)(
+		"keeps one zoom over two clicks on an ordinary page, waits like Playwright and always obeys scene.scroll()",
+		async () => {
+			const btn = "width:120px;height:40px";
+			const page = (body: string) =>
+				`data:text/html,${encodeURIComponent(`<!doctype html><body style="margin:0">${body}`)}`;
+			const record = async (body: string, run: (scene: Scene) => Promise<unknown>) => {
+				const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "demoreel-page-"));
+				try {
+					return await recordScenario(
+						{
+							name: "page",
+							viewport: { width: 640, height: 360 },
+							async run(scene) {
+								await scene.goto(page(body));
+								await run(scene);
+							},
+						},
+						{ outDir: tmp },
+					);
+				} finally {
+					fs.rmSync(tmp, { recursive: true, force: true });
+				}
+			};
+			const both = async (scene: Scene) => {
+				await scene.click("#a");
+				await scene.click("#b");
+			};
+			const a = `<button id=a style="${btn}" onclick="location.hash='tab'"><span id=t style="pointer-events:none">A</span></button>`;
+			const b = `<button id=b style="${btn}">B</button>`;
+			const pages = [
+				a + b, // #hash: the same page
+				`<div style="height:60px;overflow:hidden"><div style="position:fixed;left:200px;top:150px">${a}${b}</div></div>`,
+				`<style>html,body{height:100%}body{overflow-x:hidden}</style><div style="height:900px"></div>${a}${b}<div style="height:900px"></div>`,
+			];
+			for (const [i, body] of pages.entries()) {
+				const rec = await record(body, both);
+				expect(rec.zoomRegions, `page ${i}`).toHaveLength(1);
+			}
+			// An icon or text that lets clicks through, on a button that is enabled later.
+			const later = await record(
+				`${a.replace("<button", "<button disabled")}<script>setTimeout(()=>a.disabled=false,1500)</script>`,
+				(s) => s.click("#t"),
+			);
+			expect(later.result.actions.some((x) => x.kind === "click")).toBe(true);
+			let y = 0;
+			await record(
+				`<div style="height:300px"></div><h2 id=a>Pricing</h2><div style="height:1200px"></div>`,
+				async (s) => {
+					await s.scroll("#a");
+					y = await s.page.evaluate(() => scrollY);
+				},
+			);
+			expect(y).toBeGreaterThan(100);
+		},
+		60_000,
 	);
 });
