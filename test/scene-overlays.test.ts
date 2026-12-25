@@ -6,6 +6,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { launchChromium } from "../src/env.ts";
 import { dryRunScenario, recordScenario } from "../src/record.ts";
+import type { Scene } from "../src/scene.ts";
 
 const hasChromium = await launchChromium()
 	.then(async (b) => {
@@ -16,35 +17,44 @@ const hasChromium = await launchChromium()
 const hasFfmpeg = spawnSync("ffmpeg", ["-version"]).status === 0;
 
 describe.skipIf(!hasChromium)("Scene overlays, redaction, highlight tracking and arrow timing", () => {
-	it("scene.highlight() follows the target element when the page scrolls (#23)", async () => {
-		const url = `data:text/html,${encodeURIComponent(
-			`<!doctype html><body style="margin:0;height:2000px"><button id=t style="position:absolute;left:300px;top:220px">Target</button>`,
-		)}`;
-		let before: { target: number; outline: number } = { target: 0, outline: 0 };
-		let after: { target: number; outline: number } = { target: 0, outline: 0 };
-		const res = await dryRunScenario({
-			name: "hl-scroll",
-			viewport: { width: 640, height: 360 },
-			async run(scene) {
-				const tops = () =>
-					scene.page.evaluate(() => ({
-						target: document.getElementById("t")!.getBoundingClientRect().top,
-						outline: document.querySelector("[data-demoreel-highlight]")!.getBoundingClientRect().top,
-					}));
-				await scene.goto(url);
-				await scene.highlight("#t", { duration: 4000 });
-				await scene.page.waitForTimeout(80);
-				before = await tops();
-				await scene.scroll({ by: 120 });
-				await scene.page.waitForTimeout(80);
-				after = await tops();
-			},
-		});
-		expect(res.ok).toBe(true);
-		expect(Math.abs(before.target - before.outline - 6)).toBeLessThanOrEqual(2);
-		expect(after.target).toBeCloseTo(before.target - 120, 0);
-		expect(Math.abs(after.target - after.outline - 6)).toBeLessThanOrEqual(2);
-	});
+	it.skipIf(!hasFfmpeg)(
+		"scene.highlight() follows the target element when the page scrolls (#23)",
+		async () => {
+			const url = `data:text/html,${encodeURIComponent(
+				`<!doctype html><body style="margin:0;height:2000px"><button id=t style="position:absolute;left:300px;top:220px">Target</button>`,
+			)}`;
+			let before: { target: number; outline: number } = { target: 0, outline: 0 };
+			let after: { target: number; outline: number } = { target: 0, outline: 0 };
+			// Recorded, not a dry run: there the highlight is gone after 260 ms, too short on a busy machine.
+			const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "demoreel-highlight-"));
+			await recordScenario(
+				{
+					name: "hl-scroll",
+					viewport: { width: 640, height: 360 },
+					async run(scene) {
+						const tops = () =>
+							scene.page.evaluate(() => ({
+								target: document.getElementById("t")!.getBoundingClientRect().top,
+								outline: document.querySelector("[data-demoreel-highlight]")!.getBoundingClientRect().top,
+							}));
+						await scene.goto(url);
+						await scene.highlight("#t", { duration: 4000 });
+						await scene.page.waitForTimeout(80);
+						before = await tops();
+						await scene.scroll({ by: 120 });
+						await scene.page.waitForTimeout(80);
+						after = await tops();
+					},
+				},
+				{ outDir },
+			);
+			fs.rmSync(outDir, { recursive: true, force: true });
+			expect(Math.abs(before.target - before.outline - 6)).toBeLessThanOrEqual(2);
+			expect(after.target).toBeCloseTo(before.target - 120, 0);
+			expect(Math.abs(after.target - after.outline - 6)).toBeLessThanOrEqual(2);
+		},
+		20_000,
+	);
 
 	it.skipIf(!hasFfmpeg)(
 		"scene.arrow() on an off-screen target starts after scrolling into view (#14) and tracks in DOM (#7)",
@@ -176,5 +186,97 @@ describe.skipIf(!hasChromium)("Scene overlays, redaction, highlight tracking and
 			}
 		},
 		25_000,
+	);
+
+	it("redactions hold with a strict CSP, in a shadow root and while the next page is still loading", async () => {
+		const key = "<span id=api-key>sk-SECRET-1234</span>";
+		const probe =
+			"<script>window.seen=[];(function f(){const e=document.getElementById('api-key');if(e)seen.push(getComputedStyle(e).filter);if(document.readyState!=='complete')requestAnimationFrame(f)})()</script>";
+		const srv = http.createServer((q, r) => {
+			if (q.url === "/slow.js") return setTimeout(() => r.end(""), 400);
+			const csp = q.url === "/csp" ? { "content-security-policy": "style-src 'self'" } : {};
+			r.writeHead(200, { "content-type": "text/html", ...csp }).end(
+				q.url === "/shadow"
+					? `<!doctype html><x-key></x-key><script>customElements.define("x-key",class extends HTMLElement{connectedCallback(){this.attachShadow({mode:"open"}).innerHTML="${key}"}})</script>`
+					: `<!doctype html>${q.url === "/slow" ? probe : ""}${key}${q.url === "/slow" ? "<script src=/slow.js></script>" : ""}`,
+			);
+		});
+		await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+		const base = `http://127.0.0.1:${(srv.address() as { port: number }).port}`;
+		const run = async (redact: string[] | undefined, fn: (scene: Scene) => Promise<unknown>) => {
+			const res = await dryRunScenario({
+				name: "r",
+				viewport: { width: 640, height: 360 },
+				redact,
+				run: async (s) => void (await fn(s)),
+			});
+			expect(res.error).toBeUndefined();
+		};
+		const filter = (s: Scene) => s.page.locator("#api-key").evaluate((e) => getComputedStyle(e).filter);
+		const seen = (s: Scene) => s.page.evaluate(() => (window as unknown as { seen: string[] }).seen);
+		try {
+			for (const type of ["blur", "mosaic"] as const) {
+				const want = type === "blur" ? /^blur\(/ : /^url\(/;
+				await run(undefined, async (s) => {
+					for (const page of ["/shadow", "/csp"]) {
+						await s.goto(base + page);
+						await s.redact("#api-key", { type });
+						expect(await filter(s), `${type} on ${page}`).toMatch(want);
+					}
+					await s.goto(`${base}/slow`);
+					const states = [...new Set(await seen(s))];
+					expect(states.length).toBeGreaterThan(0);
+					for (const state of states) expect(state, `${type}, next page`).not.toBe("none");
+				});
+			}
+			await run(["#api-key"], async (s) => {
+				await s.goto(`${base}/csp`);
+				expect(await filter(s)).toMatch(/^blur/);
+				await s.goto(`${base}/slow`);
+				expect(new Set(await seen(s))).toEqual(new Set(["blur(9px)"]));
+			});
+		} finally {
+			srv.closeAllConnections();
+			srv.close();
+		}
+	}, 30_000);
+
+	it.skipIf(!hasFfmpeg)(
+		"an arrow stays in the picture at the edge of the window, at the place marks.json says",
+		async () => {
+			const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "demoreel-arrow-edge-"));
+			try {
+				for (const place of ["left:0;top:0", "left:300px;top:160px", "right:0;bottom:0"]) {
+					let page: number[] = [];
+					const rec = await recordScenario(
+						{
+							name: "arrow-edge",
+							viewport: { width: 640, height: 360 },
+							look: { padding: 0 },
+							zoom: { auto: false },
+							async run(scene) {
+								await scene.goto(
+									`data:text/html,<button id=t style="position:absolute;${place};width:80px;height:40px">x</button>`,
+								);
+								await scene.arrow("#t", { duration: 1200 });
+								page = await scene.page.evaluate(() => {
+									const r = document.querySelector("[data-demoreel-arrow]")!.getBoundingClientRect();
+									return [r.x / innerWidth, r.y / innerHeight, r.width / innerWidth, r.height / innerHeight];
+								});
+							},
+						},
+						{ outDir: tmp },
+					);
+					const m = rec.marks.regions.find((r) => r.kind === "arrow")!;
+					for (const [i, v] of [m.x, m.y, m.w, m.h].entries()) expect(v, place).toBeCloseTo(page[i], 2);
+					expect(Math.min(...page)).toBeGreaterThanOrEqual(0);
+					expect(page[0] + page[2]).toBeLessThanOrEqual(1.001);
+					expect(page[1] + page[3]).toBeLessThanOrEqual(1.001);
+				}
+			} finally {
+				fs.rmSync(tmp, { recursive: true, force: true });
+			}
+		},
+		30_000,
 	);
 });

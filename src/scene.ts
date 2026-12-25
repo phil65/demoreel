@@ -331,6 +331,89 @@ export function applyZoomAnchor(zoom: boolean | ZoomHint, anchor: { value: strin
 
 type CursorKind = NonNullable<CursorSample["cursorType"]>;
 
+/** An SVG filter that draws `blockSize` px blocks: the content is blurred first, so no detail of it is left. */
+function mosaicFilter(id: string, blockSize: number): string {
+	const half = Math.max(2, Math.floor(blockSize / 2));
+	const dot = Math.max(1, Math.floor(half / 2));
+	return `<filter id="${id}" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="${Math.max(2, Math.round(blockSize / 4))}" result="blurred"/><feFlood x="${dot}" y="${dot}" width="2" height="2"/><feComposite width="${blockSize}" height="${blockSize}"/><feTile result="grid"/><feComposite in="blurred" in2="grid" operator="in"/><feMorphology operator="dilate" radius="${half}"/></filter>`;
+}
+
+/**
+ * Runs in the page: hides one element with inline styles. Set by script, they also work with a strict
+ * Content-Security-Policy, in a shadow root and against `!important` rules of the page.
+ */
+function hideElement(
+	el: Element,
+	o: { filterCss: string; filterId: string; filterSvg: string | null; restoreAfterMs: number | null },
+): { inDocument: boolean } {
+	const h = el as HTMLElement;
+	const root = el.getRootNode() as Document | ShadowRoot;
+	if (o.filterSvg && !root.getElementById(o.filterId)) {
+		const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+		svg.style.cssText = "position:fixed;width:0;height:0;pointer-events:none;overflow:hidden";
+		svg.innerHTML = o.filterSvg;
+		// url(#id) is looked up in the element's own tree.
+		(root === document ? (document.body ?? document.documentElement) : root).appendChild(svg);
+	}
+	const before = (["filter", "user-select"] as const).map(
+		(name) => [name, h.style.getPropertyValue(name), h.style.getPropertyPriority(name)] as const,
+	);
+	h.setAttribute("data-demoreel-blur", "");
+	h.style.setProperty("filter", `${before[0]![1]} ${o.filterCss}`.trim(), "important");
+	h.style.setProperty("user-select", "none", "important");
+	if (o.restoreAfterMs !== null) {
+		setTimeout(() => {
+			for (const [name, value, priority] of before) h.style.setProperty(name, value, priority);
+			h.removeAttribute("data-demoreel-blur");
+		}, o.restoreAfterMs);
+	}
+	return { inDocument: root === document };
+}
+
+/**
+ * Runs in the page, on later pages before their first script: a rule for redacted selectors. Twice, because a
+ * Content-Security-Policy without `'unsafe-inline'` refuses `<style>` elements, and a page may replace the adopted sheets.
+ */
+export function addRedactRule(o: {
+	id: string;
+	css: string;
+	filterSvg?: string | null;
+	expiresAt?: number | null;
+}): void {
+	const left = o.expiresAt == null ? null : o.expiresAt - Date.now();
+	if (left !== null && left <= 0) return;
+	const sheet = new CSSStyleSheet();
+	sheet.replaceSync(o.css);
+	document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+	const add = () => {
+		if (!document.documentElement || document.getElementById(o.id)) return;
+		const style = document.createElement("style");
+		style.id = o.id;
+		style.textContent = o.css;
+		(document.head ?? document.documentElement).appendChild(style);
+		if (!o.filterSvg) return;
+		const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+		svg.style.cssText = "position:fixed;width:0;height:0;pointer-events:none;overflow:hidden";
+		svg.innerHTML = o.filterSvg;
+		(document.body ?? document.documentElement).appendChild(svg);
+	};
+	add();
+	if (!document.getElementById(o.id)) {
+		// As soon as there is an <html>, before anything of the page is drawn.
+		new MutationObserver((_, observer) => {
+			add();
+			observer.disconnect();
+		}).observe(document, { childList: true });
+	}
+	document.addEventListener("DOMContentLoaded", add, { once: true });
+	if (left !== null) {
+		setTimeout(() => {
+			document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== sheet);
+			document.getElementById(o.id)?.remove();
+		}, left);
+	}
+}
+
 export class Scene {
 	readonly samples: CursorSample[] = [];
 	readonly actions: ActionRecord[] = [];
@@ -1530,92 +1613,25 @@ export class Scene {
 								}, candidateCss)
 								.catch(() => false)
 						: false;
-				const ruleId = `demoreel-redact-${++this.redactSeq}`;
 				const filterId = `demoreel-mosaic-${blockSize}`;
 				const filterCss = blurType === "mosaic" ? `url(#${filterId})` : `blur(${blurPx}px)`;
 
-				if (validCssSelector && candidateCss) {
+				const filterSvg = blurType === "mosaic" ? mosaicFilter(filterId, blockSize) : null;
+				const hidden = await loc.evaluate(hideElement, { filterCss, filterId, filterSvg, restoreAfterMs });
+				// The rule covers elements that come later: on a new page, or drawn again by a framework. It doesn't reach
+				// into shadow roots: those redactions end at the navigation, with a warning.
+				if (validCssSelector && candidateCss && hidden?.inDocument) {
 					persistedCss = true;
-					const expiresAt = restoreAfterMs !== null ? Date.now() + restoreAfterMs : null;
-					const payload = {
-						sel: candidateCss,
-						ruleId,
-						filterId,
-						filterCss,
-						isMosaic: blurType === "mosaic",
-						blockSize,
-						expiresAt,
+					const rule = {
+						id: `demoreel-redact-${++this.redactSeq}`,
+						css: `${candidateCss} { filter: ${filterCss} !important; user-select: none !important; }`,
+						filterSvg,
+						expiresAt: restoreAfterMs !== null ? Date.now() + restoreAfterMs : null,
 					};
-					const applyRule = (p: typeof payload) => {
-						if (p.expiresAt !== null && Date.now() >= p.expiresAt) return;
-						const inject = () => {
-							if (p.isMosaic && !document.getElementById(p.filterId)) {
-								const svgNs = "http://www.w3.org/2000/svg";
-								const svg = document.createElementNS(svgNs, "svg");
-								svg.setAttribute("width", "0");
-								svg.setAttribute("height", "0");
-								svg.style.cssText = "position:fixed;width:0;height:0;pointer-events:none;overflow:hidden";
-								const half = Math.max(2, Math.floor(p.blockSize / 2));
-								const preBlur = Math.max(2, Math.round(p.blockSize / 4));
-								svg.innerHTML = `<filter id="${p.filterId}" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="${preBlur}" result="blurred"/><feFlood x="${Math.max(1, Math.floor(half / 2))}" y="${Math.max(1, Math.floor(half / 2))}" width="2" height="2"/><feComposite width="${p.blockSize}" height="${p.blockSize}"/><feTile result="grid"/><feComposite in="blurred" in2="grid" operator="in"/><feMorphology operator="dilate" radius="${half}"/></filter>`;
-								(document.body ?? document.documentElement)?.appendChild(svg);
-							}
-							if (!document.getElementById(p.ruleId)) {
-								const style = document.createElement("style");
-								style.id = p.ruleId;
-								style.textContent = `${p.sel} { filter: ${p.filterCss} !important; user-select: none !important; }`;
-								(document.head ?? document.documentElement)?.appendChild(style);
-							}
-						};
-						inject();
-						if (document.readyState === "loading") {
-							document.addEventListener("DOMContentLoaded", inject, { once: true });
-						}
-						if (p.expiresAt !== null) {
-							const rem = Math.max(0, p.expiresAt - Date.now());
-							setTimeout(() => document.getElementById(p.ruleId)?.remove(), rem);
-						}
-					};
-					await this.page.evaluate(applyRule, payload);
+					await this.page.evaluate(addRedactRule, rule);
 					if (typeof this.page.context === "function") {
-						await this.page.context().addInitScript(applyRule, payload);
+						await this.page.context().addInitScript(addRedactRule, rule);
 					}
-				} else {
-					await loc.evaluate(
-						(el, o) => {
-							const h = el as HTMLElement;
-							if (o.isMosaic && !document.getElementById(o.filterId)) {
-								const svgNs = "http://www.w3.org/2000/svg";
-								const svg = document.createElementNS(svgNs, "svg");
-								svg.setAttribute("width", "0");
-								svg.setAttribute("height", "0");
-								svg.style.cssText = "position:fixed;width:0;height:0;pointer-events:none;overflow:hidden";
-								const half = Math.max(2, Math.floor(o.blockSize / 2));
-								const preBlur = Math.max(2, Math.round(o.blockSize / 4));
-								svg.innerHTML = `<filter id="${o.filterId}" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="${preBlur}" result="blurred"/><feFlood x="${Math.max(1, Math.floor(half / 2))}" y="${Math.max(1, Math.floor(half / 2))}" width="2" height="2"/><feComposite width="${o.blockSize}" height="${o.blockSize}"/><feTile result="grid"/><feComposite in="blurred" in2="grid" operator="in"/><feMorphology operator="dilate" radius="${half}"/></filter>`;
-								(document.body ?? document.documentElement)?.appendChild(svg);
-							}
-							const prevFilter = h.style.filter;
-							const prevSelect = h.style.userSelect;
-							h.setAttribute("data-demoreel-blur", "");
-							h.style.filter = prevFilter ? `${prevFilter} ${o.filterCss}` : o.filterCss;
-							h.style.userSelect = "none";
-							if (o.restoreAfterMs !== null) {
-								setTimeout(() => {
-									h.style.filter = prevFilter;
-									h.style.userSelect = prevSelect;
-									h.removeAttribute("data-demoreel-blur");
-								}, o.restoreAfterMs);
-							}
-						},
-						{
-							filterCss,
-							filterId,
-							isMosaic: blurType === "mosaic",
-							blockSize,
-							restoreAfterMs,
-						},
-					);
 				}
 			}
 		}
@@ -1780,6 +1796,13 @@ export class Scene {
 						} else if (o.direction === "up-left") {
 							x = tx + tw + gap * 0.5;
 							y = ty + th + gap * 0.5;
+						}
+						// At the edge of the window: the whole arrow stays in the picture while its target is.
+						const maxX = window.innerWidth / z;
+						const maxY = window.innerHeight / z;
+						if (tx + tw > 0 && ty + th > 0 && tx < maxX && ty < maxY) {
+							x = Math.max(0, Math.min(maxX - sizePx, x));
+							y = Math.max(0, Math.min(maxY - sizePx, y));
 						}
 						wrap.style.display = "";
 						wrap.style.left = `${x}px`;
