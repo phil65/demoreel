@@ -117,7 +117,13 @@ async function cmdRun({ positionals, flags }: ParsedArgs) {
 	const scenario = await loadScenario(file);
 	const overrides: NonNullable<RecordOptions["overrides"]> = {};
 	if (flags.viewport) overrides.viewport = parseSize(String(flags.viewport));
-	if (flags.speed !== undefined) overrides.pacing = { ...scenario.pacing, speed: Number(flags.speed) };
+	if (flags.speed !== undefined) {
+		const speed = Number(flags.speed);
+		if (!Number.isFinite(speed) || speed <= 0) {
+			throw new UsageError(`--speed must be a positive number (got ${flags.speed})`);
+		}
+		overrides.pacing = { ...scenario.pacing, speed };
+	}
 	if (flags["trim-idle"] !== undefined) overrides.trimIdle = Boolean(flags["trim-idle"]) && (scenario.trimIdle || true);
 	if (flags["voice-provider"] !== undefined || flags.voice !== undefined || flags["no-voice"]) {
 		const voice: VoiceConfig = { ...scenario.voice };
@@ -336,6 +342,7 @@ async function cmdValidate({ positionals, flags }: ParsedArgs) {
 	if (flags.json) console.log(JSON.stringify(v, null, 2));
 	else {
 		console.log(`valid: ${v.valid}`);
+		if (v.errors?.length) console.log(`errors: ${v.errors.join("; ")}`);
 		if (v.valid)
 			console.log(
 				`changed by normalizeProjectEditor: ${v.changedByNormalize.length ? v.changedByNormalize.join(", ") : "(nothing)"}`,

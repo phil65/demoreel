@@ -6,6 +6,7 @@ import { type ComposeResult, compose } from "./compose.ts";
 import { checkFfmpeg, DemoreelError, launchChromium } from "./env.ts";
 import type { IdleOptions } from "./idle.ts";
 import { type MusicInput, normalizeMusicConfig } from "./music.ts";
+import { validateWallpaper } from "./openscreen.ts";
 import { type LookOptions, resolveImageDataUrl } from "./project.ts";
 import { ScreencastRecorder } from "./recorder.ts";
 import type { CursorStyle } from "./render.ts";
@@ -153,6 +154,12 @@ function mergeScenario(input: Scenario, overrides?: Partial<Omit<Scenario, "run"
 	if (!scenario.name || typeof scenario.run !== "function") {
 		throw new Error("a scenario needs a `name` and an async `run(scene, ctx)` (use defineScenario)");
 	}
+	const speed = scenario.pacing?.speed;
+	if (speed !== undefined && (!Number.isFinite(speed) || speed <= 0)) {
+		throw new DemoreelError(`pacing.speed must be a positive number (got ${speed})`);
+	}
+	const wallpaperErr = validateWallpaper(scenario.look?.wallpaper);
+	if (wallpaperErr) throw new DemoreelError(wallpaperErr);
 	return scenario;
 }
 
@@ -183,6 +190,11 @@ async function openScenarioSession(input: Scenario, opts: SessionOptions): Promi
 		});
 		if (scenario.cssZoom && scenario.cssZoom !== 1) {
 			await context.addInitScript((z) => {
+				try {
+					if (window !== window.top) return;
+				} catch {
+					return;
+				}
 				const apply = () => document.documentElement?.style.setProperty("zoom", String(z), "important");
 				apply();
 				new MutationObserver(apply).observe(document, { childList: true });
@@ -228,7 +240,23 @@ export async function recordScenario(input: Scenario, opts: RecordOptions = {}):
 	fs.rmSync(framesDir, { recursive: true, force: true });
 
 	let recorder: ScreencastRecorder | null = null;
-	let scene: Scene | null;
+	let scene: Scene;
+	let durationMs: number;
+	let frameCount: number;
+	let frameTimes: number[];
+	let frameSize: Viewport;
+	const videoPath = path.join(outDir, "recording.mp4");
+	const onSignal = (sig: NodeJS.Signals) => {
+		try {
+			fs.rmSync(framesDir, { recursive: true, force: true });
+		} catch {
+			// best effort
+		}
+		process.off(sig, onSignal);
+		process.kill(process.pid, sig);
+	};
+	process.on("SIGINT", onSignal);
+	process.on("SIGTERM", onSignal);
 	try {
 		scene = new Scene(
 			session.page,
@@ -257,25 +285,27 @@ export async function recordScenario(input: Scenario, opts: RecordOptions = {}):
 		const lastVoiceEnd = Math.max(0, ...scene.voiceCues.map((c) => c.endMs));
 		await scene.pause(Math.max(900, Math.max(lastCaptionEnd, lastVoiceEnd) - scene.now() + 300));
 		timings.scenarioMs = Date.now() - tRun;
-	} catch (e) {
-		await session.close();
-		throw e;
-	}
-	const rec = recorder as ScreencastRecorder | null;
-	if (!rec || !scene) {
-		await session.close();
-		throw new Error("scenario never started recording (call scene.goto first)");
-	}
-	const { durationMs, frameCount } = await rec.stop();
-	await session.close();
 
-	const videoPath = path.join(outDir, "recording.mp4");
-	const tEnc = Date.now();
-	await rec.encode(videoPath, 30);
-	timings.encodeMs = Date.now() - tEnc;
-	const frameTimes = rec.frameTimes;
-	fs.rmSync(framesDir, { recursive: true, force: true });
-	timings.recordTotalMs = Date.now() - t0;
+		const rec = recorder as ScreencastRecorder | null;
+		if (!rec) {
+			throw new Error("scenario never started recording (call scene.goto first)");
+		}
+		({ durationMs, frameCount } = await rec.stop());
+		await session.close();
+
+		const tEnc = Date.now();
+		await rec.encode(videoPath, 30);
+		timings.encodeMs = Date.now() - tEnc;
+		frameTimes = rec.frameTimes;
+		frameSize = rec.frameSize;
+		timings.recordTotalMs = Date.now() - t0;
+	} finally {
+		process.off("SIGINT", onSignal);
+		process.off("SIGTERM", onSignal);
+		await (recorder as ScreencastRecorder | null)?.stop().catch(() => {});
+		await session.close().catch(() => {});
+		fs.rmSync(framesDir, { recursive: true, force: true });
+	}
 
 	const baseDir = opts.scenarioFile ? path.dirname(path.resolve(opts.scenarioFile)) : process.cwd();
 	const composed = compose({
@@ -286,7 +316,7 @@ export async function recordScenario(input: Scenario, opts: RecordOptions = {}):
 		durationMs,
 		frameCount,
 		viewport: session.viewport,
-		frameSize: rec.frameSize,
+		frameSize,
 		actions: scene.actions,
 		captions: scene.captions,
 		blurs: scene.blurs,
@@ -306,7 +336,7 @@ export async function recordScenario(input: Scenario, opts: RecordOptions = {}):
 	const result: RecordingResult = {
 		videoPath,
 		durationMs,
-		frameSize: rec.frameSize,
+		frameSize,
 		viewport: session.viewport,
 		samples: scene.samples,
 		actions: scene.actions,

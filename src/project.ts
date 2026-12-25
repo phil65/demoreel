@@ -49,7 +49,7 @@ export interface KeyHudOptions {
 }
 
 export interface LookOptions {
-	/** Wallpaper: "#hex", CSS gradient, or one of OpenScreen's "/wallpapers/wallpaperN.jpg". */
+	/** Wallpaper: "#hex", CSS gradient, or one of the bundled OpenScreen wallpapers ("/wallpapers/wallpaper1.jpg", "/wallpapers/wallpaper5.jpg", "/wallpapers/wallpaper12.jpg"). */
 	wallpaper: string;
 	/** 0-100; 40 => the recording covers 84% of the canvas. */
 	padding: number;
