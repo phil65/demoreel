@@ -5,6 +5,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parseArgs } from "../src/args.ts";
 import { launchChromium } from "../src/env.ts";
@@ -169,6 +170,35 @@ describe("demoreel MCP server", () => {
 		},
 		60_000,
 	);
+});
+
+describe("demoreel mcp over stdio", () => {
+	it("keeps the output of a scenario file out of the protocol stream", async () => {
+		const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "demoreel-stdio-"));
+		const scenarioPath = path.join(tmp, "noisy.mjs");
+		// No run(), so the call ends with an error result before a browser is needed.
+		fs.writeFileSync(
+			scenarioPath,
+			`console.log("log line"); process.stdout.write("no newline"); export default { name: "noisy" };\n`,
+		);
+		const cli = path.join(import.meta.dirname, "../src/cli.ts");
+		const transport = new StdioClientTransport({ command: process.execPath, args: [cli, "mcp"], stderr: "pipe" });
+		let stderr = "";
+		transport.stderr?.on("data", (chunk) => {
+			stderr += chunk;
+		});
+		const client = new Client({ name: "demoreel-test", version: "1.0.0" });
+		try {
+			await client.connect(transport);
+			const res = await client.callTool({ name: "dry_run_scenario", arguments: { scenarioPath } }, { timeout: 10_000 });
+			expect(res.isError).toBe(true);
+			expect(stderr).toContain("log line");
+			expect(stderr).toContain("no newline");
+		} finally {
+			await client.close();
+			fs.rmSync(tmp, { recursive: true, force: true });
+		}
+	});
 });
 
 describe("frame and mcp CLI flags", () => {

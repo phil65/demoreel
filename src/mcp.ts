@@ -7,6 +7,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { Writable } from "node:stream";
 import { McpServer } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
@@ -718,9 +719,23 @@ export function createMcpServer() {
 	return server;
 }
 
+/**
+ * Keeps stdout for the protocol: returns a stream that writes to it, and sends every other write (scenario files run in
+ * this process and may print) to stderr.
+ */
+function reserveStdout(): Writable {
+	const write = process.stdout.write.bind(process.stdout);
+	const protocolOut = new Writable({ write: (chunk, _encoding, done) => void write(chunk, done) });
+	process.stdout.on("error", (err) => protocolOut.destroy(err));
+	process.stdout.write = process.stderr.write.bind(process.stderr);
+	// Bun's console does not go through process.stdout.write.
+	console.log = console.info = console.debug = console.error;
+	return protocolOut;
+}
+
 /** Starts the demoreel MCP server over stdio. */
 export async function runMcpServer(): Promise<void> {
 	const server = createMcpServer();
-	const transport = new StdioServerTransport();
+	const transport = new StdioServerTransport(process.stdin, reserveStdout());
 	await server.connect(transport);
 }
