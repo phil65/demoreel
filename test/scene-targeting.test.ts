@@ -264,4 +264,37 @@ describe.skipIf(!hasChromium)("Scene targeting, scrolling, iframes, actionabilit
 		},
 		60_000,
 	);
+
+	it("aims at the visible part of wrapped and cut-off links, also in an iframe", async () => {
+		const wrapped = `<p style="width:300px;font:16px/40px sans-serif">Some words in front of it, then: <a id=t href="#x">read the documentation page</a> and more.</p>`;
+		const cases = {
+			wrapped,
+			ellipsis: `<div style="width:120px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis"><a id=t href="#x">quarterly-report-final-version-2026-with-appendix-and-notes.pdf</a></div>`,
+			clipped: `<div style="height:30px;overflow:hidden"><button id=t style="height:200px">tall</button></div>`,
+			iframe: wrapped,
+		};
+		for (const [name, body] of Object.entries(cases)) {
+			let hit = "";
+			const res = await dryRunScenario({
+				name,
+				viewport: { width: 640, height: 360 },
+				async run(scene) {
+					const target = name === "iframe" ? scene.page.frameLocator("iframe").locator("#t") : scene.page.locator("#t");
+					await scene.goto(
+						`data:text/html,${encodeURIComponent(name === "iframe" ? `<iframe width=500 height=250 srcdoc='${body}'></iframe>` : body)}`,
+					);
+					await target.evaluate((el) => {
+						el.addEventListener("click", (e) => {
+							e.preventDefault();
+							el.setAttribute("data-hit", el.id);
+						});
+					});
+					await scene.click(target);
+					hit = (await target.getAttribute("data-hit")) ?? "nothing";
+				},
+			});
+			expect(res.ok, `${name}: ${res.error?.message}`).toBe(true);
+			expect(hit, name).toBe("t");
+		}
+	});
 });

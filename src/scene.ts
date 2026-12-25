@@ -311,6 +311,8 @@ export interface VoiceCueHandle {
 
 interface Inspected {
 	box: Box;
+	/** The part to aim at: the largest visible piece of a wrapped or cut-off element (default: the box). */
+	aim?: Box;
 	kind: CursorKind;
 	/** Whether all of the element can be seen (not cut off by a scroller, a frame or the window). */
 	inView?: boolean;
@@ -513,7 +515,7 @@ export class Scene {
 		return resolveTarget(this.page, target);
 	}
 
-	private async inspect(loc: Locator, target?: Target): Promise<Inspected> {
+	private async inspect(loc: Locator, target?: Target): Promise<Inspected & { aim: Box }> {
 		try {
 			await loc.waitFor({ state: "visible", timeout: 10_000 });
 		} catch (e) {
@@ -540,18 +542,32 @@ export class Scene {
 				tag === "select" ||
 				tag === "label";
 			// The browser's own answer: knows scrollers, frames, fixed elements and overflow that belongs to the viewport.
-			const inView = await new Promise<boolean>((resolve) => {
+			const { boundingClientRect: b, intersectionRect: v } = await new Promise<IntersectionObserverEntry>((resolve) => {
 				const io = new IntersectionObserver(([entry]) => {
 					io.disconnect();
-					const { boundingClientRect: b, intersectionRect: v } = entry!;
-					resolve(
-						v.width > 0 && v.height > 0 && Math.abs(v.width - b.width) <= 1 && Math.abs(v.height - b.height) <= 1,
-					);
+					resolve(entry!);
 				});
 				io.observe(el);
 			});
+			const inView =
+				v.width > 0 && v.height > 0 && Math.abs(v.width - b.width) <= 1 && Math.abs(v.height - b.height) <= 1;
+			// The centre of the box can be outside of the element: a link over two lines has one rect per line, and an
+			// ellipsis cuts off the rest of a long name.
+			const pieces = [...el.getClientRects()].map((c) => {
+				const x = Math.max(c.left, v.left);
+				const y = Math.max(c.top, v.top);
+				return {
+					x,
+					y,
+					width: Math.max(0, Math.min(c.right, v.right) - x),
+					height: Math.max(0, Math.min(c.bottom, v.bottom) - y),
+				};
+			});
+			const area = (c: { width: number; height: number }) => c.width * c.height;
+			const aim = pieces.reduce((best, c) => (area(c) > area(best) ? c : best), { x: 0, y: 0, width: 0, height: 0 });
 			return {
 				box: { x: r.x, y: r.y, width: r.width, height: r.height },
+				...(area(aim) > 0 ? { aim } : {}),
 				inView,
 				kind:
 					cursor === "pointer" || (cursor === "auto" && clickable)
@@ -569,8 +585,7 @@ export class Scene {
 			};
 		}, ZOOM_ATTRIBUTE)) as Inspected;
 
-		let box = info.box;
-		let anchor = info.anchor;
+		let { box, aim, anchor } = info;
 		let inView = info.inView ?? true;
 		if (typeof loc.elementHandle === "function") {
 			const handle = await loc.elementHandle();
@@ -594,23 +609,15 @@ export class Scene {
 							const ch = Math.max(0, e.clientHeight - padT - padB) * sh;
 							return { sw, sh, x, y, cw, ch };
 						});
-						box = {
-							x: o.x + box.x * o.sw,
-							y: o.y + box.y * o.sh,
-							width: box.width * o.sw,
-							height: box.height * o.sh,
-						};
-						if (anchor) {
-							anchor = {
-								...anchor,
-								box: {
-									x: o.x + anchor.box.x * o.sw,
-									y: o.y + anchor.box.y * o.sh,
-									width: anchor.box.width * o.sw,
-									height: anchor.box.height * o.sh,
-								},
-							};
-						}
+						const outer = (b: Box): Box => ({
+							x: o.x + b.x * o.sw,
+							y: o.y + b.y * o.sh,
+							width: b.width * o.sw,
+							height: b.height * o.sh,
+						});
+						box = outer(box);
+						if (aim) aim = outer(aim);
+						if (anchor) anchor = { ...anchor, box: outer(anchor.box) };
 						if (
 							box.x < o.x - 1 ||
 							box.x + box.width > o.x + o.cw + 1 ||
@@ -627,7 +634,7 @@ export class Scene {
 				await handle?.dispose().catch(() => {});
 			}
 		}
-		return { ...info, box, anchor, inView };
+		return { ...info, box, aim: aim ?? box, anchor, inView };
 	}
 
 	private inViewport(box: Box) {
@@ -767,18 +774,18 @@ export class Scene {
 		const startMs = this.now();
 		let arriveMs = startMs;
 		for (let attempt = 0; attempt < 3; attempt++) {
-			const pt = this.aimPoint(info.box);
-			await this.travel(pt, info.box, info.kind);
+			const pt = this.aimPoint(info.aim);
+			await this.travel(pt, info.aim, info.kind);
 			arriveMs = this.now();
 			await sleep(this.ms(this.pacing.aimDwell));
 			if (typeof info.loc.elementHandle !== "function") break;
 			const fresh = await this.inspect(info.loc, target);
 			// A small move below the cursor (a hover effect) is fine: aim again only when the cursor misses.
 			const shifted =
-				this.cursor.x < fresh.box.x + 1 ||
-				this.cursor.x > fresh.box.x + fresh.box.width - 1 ||
-				this.cursor.y < fresh.box.y + 1 ||
-				this.cursor.y > fresh.box.y + fresh.box.height - 1;
+				this.cursor.x < fresh.aim.x + 1 ||
+				this.cursor.x > fresh.aim.x + fresh.aim.width - 1 ||
+				this.cursor.y < fresh.aim.y + 1 ||
+				this.cursor.y > fresh.aim.y + fresh.aim.height - 1;
 			if (!shifted) {
 				info = { loc: info.loc, ...fresh };
 				break;
@@ -1030,6 +1037,7 @@ export class Scene {
 		await sleep(this.ms(this.pacing.beforeAction));
 		let fromPoint: Point;
 		let box: Box | undefined;
+		let aim: Box | undefined;
 		let kind: CursorKind = "arrow";
 		let anchor: Inspected["anchor"];
 		if (isPoint(from)) {
@@ -1037,9 +1045,10 @@ export class Scene {
 		} else {
 			const info = await this.prepare(from);
 			box = info.box;
+			aim = info.aim;
 			kind = info.kind;
 			anchor = info.anchor;
-			fromPoint = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+			fromPoint = { x: aim.x + aim.width / 2, y: aim.y + aim.height / 2 };
 		}
 		let toPoint: Point;
 		if (typeof to === "object" && to !== null && "dx" in to && "dy" in to) {
@@ -1048,10 +1057,10 @@ export class Scene {
 			toPoint = to;
 		} else {
 			const info = await this.prepare(to);
-			toPoint = this.aimPoint(info.box);
+			toPoint = this.aimPoint(info.aim);
 		}
 		const startMs = this.now();
-		await this.travel(fromPoint, box ?? null, kind);
+		await this.travel(fromPoint, aim ?? null, kind);
 		const arriveMs = this.now();
 		await sleep(this.ms(this.pacing.aimDwell));
 		await this.page.mouse.down();
@@ -1149,9 +1158,9 @@ export class Scene {
 	async hover(target: Target, opts: ActionOptions & { dwell?: number } = {}) {
 		await this.ensureRecording();
 		await sleep(this.ms(this.pacing.beforeAction));
-		const { box, kind, anchor } = await this.prepare(target);
+		const { box, aim, kind, anchor } = await this.prepare(target);
 		const startMs = this.now();
-		await this.travel(this.aimPoint(box), box, kind);
+		await this.travel(this.aimPoint(aim), aim, kind);
 		const arriveMs = this.now();
 		await sleep(this.ms(opts.dwell ?? 900));
 		this.record({
@@ -1353,8 +1362,8 @@ export class Scene {
 			this.record({ kind: "move", startMs, arriveMs: this.now(), label: opts.label });
 			return;
 		}
-		const { box, kind } = await this.prepare(target);
-		await this.travel(this.aimPoint(box), box, kind);
+		const { box, aim, kind } = await this.prepare(target);
+		await this.travel(this.aimPoint(aim), aim, kind);
 		this.record({
 			kind: "move",
 			startMs,
