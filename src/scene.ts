@@ -346,6 +346,9 @@ export class Scene {
 	private voiceSynthesizer: VoiceSynthesizer | null;
 	private voiceOutDir: string | null;
 	private lastVoiceEndMs = 0;
+	private redactSeq = 0;
+	private ephemeralBlurs: Array<{ blur: BlurAnnotation; action: ActionRecord; label: string }> = [];
+	private blurNavHooked = false;
 	pacing: PacingOptions;
 	/** The underlying Playwright page, for anything the Scene API does not cover. */
 	readonly page: Page;
@@ -935,20 +938,13 @@ export class Scene {
 			opts.dim === true ? 0.55 : typeof opts.dim === "number" ? Math.min(0.95, Math.max(0, opts.dim)) : 0;
 		await loc.evaluate(
 			(el, o) => {
-				// Lengths inside a zoomed page (cssZoom) are scaled, rects are not.
-				const z = Number.parseFloat(getComputedStyle(document.documentElement).zoom) || 1;
-				const rect = el.getBoundingClientRect();
-				const r = { left: rect.left / z, top: rect.top / z, width: rect.width / z, height: rect.height / z };
+				const getZoom = () => Number.parseFloat(getComputedStyle(document.documentElement).zoom) || 1;
 				const d = document.createElement("div");
 				d.setAttribute("data-demoreel-highlight", "");
 				const glow = `0 0 0 4px color-mix(in srgb, ${o.color} 30%, transparent), 0 0 24px 4px color-mix(in srgb, ${o.color} 45%, transparent)`;
 				const shadow = o.dimAlpha > 0 ? `${glow}, 0 0 0 9999px rgba(6, 9, 20, ${o.dimAlpha})` : glow;
 				d.style.cssText = [
 					"position:fixed",
-					`left:${r.left - o.padding}px`,
-					`top:${r.top - o.padding}px`,
-					`width:${r.width + 2 * o.padding}px`,
-					`height:${r.height + 2 * o.padding}px`,
 					`border:3px solid ${o.color}`,
 					"border-radius:10px",
 					`box-shadow:${shadow}`,
@@ -957,14 +953,13 @@ export class Scene {
 					"opacity:0",
 					"transition:opacity 220ms ease-out",
 				].join(";");
+				let badgeEl: HTMLDivElement | null = null;
 				if (o.badge) {
-					const b = document.createElement("div");
-					b.textContent = o.badge;
-					const above = r.top - o.padding > 44;
-					b.style.cssText = [
+					badgeEl = document.createElement("div");
+					badgeEl.textContent = o.badge;
+					badgeEl.style.cssText = [
 						"position:absolute",
 						"left:0",
-						above ? "bottom:calc(100% + 10px)" : "top:calc(100% + 10px)",
 						`background:${o.color}`,
 						"color:#0b1020",
 						"font:700 13px/1.2 Inter,system-ui,-apple-system,sans-serif",
@@ -973,16 +968,56 @@ export class Scene {
 						"white-space:nowrap",
 						"box-shadow:0 4px 16px rgba(0,0,0,0.35)",
 					].join(";");
-					d.appendChild(b);
+					d.appendChild(badgeEl);
 				}
+				const updatePos = () => {
+					if (!el.isConnected) {
+						d.style.display = "none";
+						return;
+					}
+					const rect = el.getBoundingClientRect();
+					if (rect.width === 0 && rect.height === 0) {
+						d.style.display = "none";
+						return;
+					}
+					// Lengths inside a zoomed page (cssZoom) are scaled, rects are not.
+					const z = getZoom();
+					const left = rect.left / z;
+					const top = rect.top / z;
+					const width = rect.width / z;
+					const height = rect.height / z;
+					d.style.display = "";
+					d.style.left = `${left - o.padding}px`;
+					d.style.top = `${top - o.padding}px`;
+					d.style.width = `${width + 2 * o.padding}px`;
+					d.style.height = `${height + 2 * o.padding}px`;
+					if (badgeEl) {
+						const above = top - o.padding > 44;
+						badgeEl.style.bottom = above ? "calc(100% + 10px)" : "";
+						badgeEl.style.top = above ? "" : "calc(100% + 10px)";
+					}
+				};
+				updatePos();
 				document.documentElement.appendChild(d);
+				let alive = true;
+				let raf = 0;
+				const track = () => {
+					if (!alive) return;
+					updatePos();
+					raf = requestAnimationFrame(track);
+				};
 				requestAnimationFrame(() => {
 					d.style.opacity = "1";
+					raf = requestAnimationFrame(track);
 				});
 				setTimeout(
 					() => {
 						d.style.opacity = "0";
-						setTimeout(() => d.remove(), 260);
+						setTimeout(() => {
+							alive = false;
+							cancelAnimationFrame(raf);
+							d.remove();
+						}, 260);
 					},
 					Math.max(0, o.duration - 260),
 				);
@@ -1027,9 +1062,33 @@ export class Scene {
 		if (opts.wait && !this.fast) await sleep(duration);
 	}
 
+	private hookBlurNavigation() {
+		if (this.blurNavHooked || typeof this.page.on !== "function") return;
+		this.blurNavHooked = true;
+		this.page.on("framenavigated", (frame) => {
+			if (frame !== this.page.mainFrame()) return;
+			const navMs = this.now();
+			const remaining: typeof this.ephemeralBlurs = [];
+			for (const entry of this.ephemeralBlurs) {
+				if (entry.blur.endMs === "end" || entry.blur.endMs > navMs) {
+					entry.blur.endMs = navMs;
+					entry.action.endMs = navMs;
+					console.error(
+						`warning: scene.redact(${entry.label}) ended on navigation — pass a CSS selector or scenario.redact to keep it blurred across pages`,
+					);
+				} else {
+					remaining.push(entry);
+				}
+			}
+			this.ephemeralBlurs = remaining;
+		});
+	}
+
 	/**
 	 * Blurs or pixelates (`type: "mosaic"`) a DOM element or stage-percent rect (`{ x, y, width, height }`)
-	 * using OpenScreen's native blur annotation — ideal for redacting API keys, emails, or account IDs.
+	 * — ideal for redacting API keys, emails, or account IDs.
+	 * DOM targets (both Gaussian blur and mosaic) are hidden directly in the page so they stay locked
+	 * through scrolling and zooms; CSS selectors also persist across navigations.
 	 * Defaults to staying blurred until the end of the recording (`duration: "end"`).
 	 */
 	async blur(target: Target | { x: number; y: number; width: number; height: number }, opts: BlurOptions = {}) {
@@ -1049,7 +1108,9 @@ export class Scene {
 		let rect: { x: number; y: number; width: number; height: number } | undefined;
 		let label = opts.label;
 		const modePref = opts.mode ?? "auto";
-		const useDom = !isStageRect && (modePref === "dom" || (modePref === "auto" && (opts.type ?? "blur") === "blur"));
+		const blurType = opts.type ?? "blur";
+		const useDom = !isStageRect && modePref !== "overlay";
+		let persistedCss = false;
 		if (isStageRect) {
 			rect = target as { x: number; y: number; width: number; height: number };
 			label ??= "blur rect";
@@ -1061,28 +1122,125 @@ export class Scene {
 			if (useDom) {
 				const intensity = Math.min(40, Math.max(2, opts.intensity ?? 14));
 				const blurPx = Math.max(2, Math.round(intensity * 0.65));
-				const restoreAfterMs = typeof endMs === "number" ? Math.max(0, endMs - startMs) : null;
-				await loc.evaluate(
-					(el, o) => {
-						const h = el as HTMLElement;
-						const prevFilter = h.style.filter;
-						const prevSelect = h.style.userSelect;
-						h.setAttribute("data-demoreel-blur", "");
-						h.style.filter = prevFilter ? `${prevFilter} blur(${o.blurPx}px)` : `blur(${o.blurPx}px)`;
-						h.style.userSelect = "none";
-						if (o.restoreAfterMs !== null) {
-							setTimeout(() => {
-								h.style.filter = prevFilter;
-								h.style.userSelect = prevSelect;
-								h.removeAttribute("data-demoreel-blur");
-							}, o.restoreAfterMs);
-						}
-					},
-					{ blurPx, restoreAfterMs },
+				const blockSize = Math.min(
+					48,
+					Math.max(8, Math.round(opts.blockSize ?? Math.max(12, Math.min(36, box.height * 0.35)))),
 				);
+				const restoreAfterMs = typeof endMs === "number" ? Math.max(0, endMs - startMs) : null;
+				const candidateCss =
+					typeof target === "string"
+						? target
+						: typeof target === "object" &&
+							  target !== null &&
+							  !isLocator(target) &&
+							  "css" in target &&
+							  target.nth === undefined
+							? target.css
+							: null;
+				const validCssSelector =
+					candidateCss && typeof this.page.evaluate === "function"
+						? await this.page
+								.evaluate((sel) => {
+									try {
+										return typeof CSS !== "undefined" && typeof CSS.supports === "function"
+											? CSS.supports(`selector(${sel})`)
+											: Boolean(document.querySelector(sel));
+									} catch {
+										return false;
+									}
+								}, candidateCss)
+								.catch(() => false)
+						: false;
+				const ruleId = `demoreel-redact-${++this.redactSeq}`;
+				const filterId = `demoreel-mosaic-${blockSize}`;
+				const filterCss = blurType === "mosaic" ? `url(#${filterId})` : `blur(${blurPx}px)`;
+
+				if (validCssSelector && candidateCss) {
+					persistedCss = true;
+					const expiresAt = restoreAfterMs !== null ? Date.now() + restoreAfterMs : null;
+					const payload = {
+						sel: candidateCss,
+						ruleId,
+						filterId,
+						filterCss,
+						isMosaic: blurType === "mosaic",
+						blockSize,
+						expiresAt,
+					};
+					const applyRule = (p: typeof payload) => {
+						if (p.expiresAt !== null && Date.now() >= p.expiresAt) return;
+						const inject = () => {
+							if (p.isMosaic && !document.getElementById(p.filterId)) {
+								const svgNs = "http://www.w3.org/2000/svg";
+								const svg = document.createElementNS(svgNs, "svg");
+								svg.setAttribute("width", "0");
+								svg.setAttribute("height", "0");
+								svg.style.cssText = "position:fixed;width:0;height:0;pointer-events:none;overflow:hidden";
+								const half = Math.max(2, Math.floor(p.blockSize / 2));
+								const preBlur = Math.max(2, Math.round(p.blockSize / 4));
+								svg.innerHTML = `<filter id="${p.filterId}" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="${preBlur}" result="blurred"/><feFlood x="${Math.max(1, Math.floor(half / 2))}" y="${Math.max(1, Math.floor(half / 2))}" width="2" height="2"/><feComposite width="${p.blockSize}" height="${p.blockSize}"/><feTile result="grid"/><feComposite in="blurred" in2="grid" operator="in"/><feMorphology operator="dilate" radius="${half}"/></filter>`;
+								(document.body ?? document.documentElement)?.appendChild(svg);
+							}
+							if (!document.getElementById(p.ruleId)) {
+								const style = document.createElement("style");
+								style.id = p.ruleId;
+								style.textContent = `${p.sel} { filter: ${p.filterCss} !important; user-select: none !important; }`;
+								(document.head ?? document.documentElement)?.appendChild(style);
+							}
+						};
+						inject();
+						if (document.readyState === "loading") {
+							document.addEventListener("DOMContentLoaded", inject, { once: true });
+						}
+						if (p.expiresAt !== null) {
+							const rem = Math.max(0, p.expiresAt - Date.now());
+							setTimeout(() => document.getElementById(p.ruleId)?.remove(), rem);
+						}
+					};
+					await this.page.evaluate(applyRule, payload);
+					if (typeof this.page.context === "function") {
+						await this.page.context().addInitScript(applyRule, payload);
+					}
+				} else {
+					await loc.evaluate(
+						(el, o) => {
+							const h = el as HTMLElement;
+							if (o.isMosaic && !document.getElementById(o.filterId)) {
+								const svgNs = "http://www.w3.org/2000/svg";
+								const svg = document.createElementNS(svgNs, "svg");
+								svg.setAttribute("width", "0");
+								svg.setAttribute("height", "0");
+								svg.style.cssText = "position:fixed;width:0;height:0;pointer-events:none;overflow:hidden";
+								const half = Math.max(2, Math.floor(o.blockSize / 2));
+								const preBlur = Math.max(2, Math.round(o.blockSize / 4));
+								svg.innerHTML = `<filter id="${o.filterId}" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="${preBlur}" result="blurred"/><feFlood x="${Math.max(1, Math.floor(half / 2))}" y="${Math.max(1, Math.floor(half / 2))}" width="2" height="2"/><feComposite width="${o.blockSize}" height="${o.blockSize}"/><feTile result="grid"/><feComposite in="blurred" in2="grid" operator="in"/><feMorphology operator="dilate" radius="${half}"/></filter>`;
+								(document.body ?? document.documentElement)?.appendChild(svg);
+							}
+							const prevFilter = h.style.filter;
+							const prevSelect = h.style.userSelect;
+							h.setAttribute("data-demoreel-blur", "");
+							h.style.filter = prevFilter ? `${prevFilter} ${o.filterCss}` : o.filterCss;
+							h.style.userSelect = "none";
+							if (o.restoreAfterMs !== null) {
+								setTimeout(() => {
+									h.style.filter = prevFilter;
+									h.style.userSelect = prevSelect;
+									h.removeAttribute("data-demoreel-blur");
+								}, o.restoreAfterMs);
+							}
+						},
+						{
+							filterCss,
+							filterId,
+							isMosaic: blurType === "mosaic",
+							blockSize,
+							restoreAfterMs,
+						},
+					);
+				}
 			}
 		}
-		this.blurs.push({
+		const blurEntry: BlurAnnotation = {
 			startMs,
 			endMs,
 			...(box ? { box } : {}),
@@ -1095,8 +1253,9 @@ export class Scene {
 			blockSize: opts.blockSize,
 			mode: useDom ? "dom" : "overlay",
 			label,
-		});
-		this.record({
+		};
+		this.blurs.push(blurEntry);
+		const actionEntry = this.record({
 			kind: "blur",
 			startMs,
 			arriveMs: startMs,
@@ -1105,6 +1264,10 @@ export class Scene {
 			zoom: false,
 			label,
 		});
+		if (useDom && !persistedCss) {
+			this.ephemeralBlurs.push({ blur: blurEntry, action: actionEntry, label: label ?? "blur" });
+			this.hookBlurNavigation();
+		}
 		if (opts.wait && typeof endMs === "number" && !this.fast) {
 			await sleep(Math.max(0, endMs - this.now()));
 		}
@@ -1116,14 +1279,12 @@ export class Scene {
 	}
 
 	/**
-	 * Draws a crisp OpenScreen vector arrow pointing at a DOM element (or inside a stage-percent rect).
+	 * Draws a crisp vector arrow pointing at a DOM element (or inside a stage-percent rect).
+	 * Element targets are drawn in the page so they track scrolling and zooms smoothly.
 	 * Non-blocking unless `wait` is set.
 	 */
 	async arrow(target: Target | { x: number; y: number; width: number; height: number }, opts: ArrowOptions = {}) {
 		await this.ensureRecording();
-		const startMs = this.now();
-		const duration = this.ms(opts.duration ?? 2200);
-		const endMs = startMs + duration;
 		const isStageRect =
 			typeof target === "object" &&
 			target !== null &&
@@ -1135,23 +1296,156 @@ export class Scene {
 		let box: Box | undefined;
 		let rect: { x: number; y: number; width: number; height: number } | undefined;
 		let label = opts.label;
+		const direction = opts.direction ?? "down-right";
+		const color = opts.color ?? "#ffcc00";
+		const strokeWidth = opts.strokeWidth ?? 4;
+		const sizePct = Math.min(40, Math.max(3, opts.size ?? 9));
+		const duration = this.ms(opts.duration ?? 2200);
+		let loc: Locator | null = null;
 		if (isStageRect) {
 			rect = target as { x: number; y: number; width: number; height: number };
 			label ??= "arrow";
 		} else {
 			const inspected = await this.prepare(target as Target);
+			loc = inspected.loc;
 			box = inspected.box;
 			label ??= describeTarget(target as Target);
+		}
+		const startMs = this.now();
+		const endMs = startMs + duration;
+		if (loc) {
+			await loc.evaluate(
+				(el, o) => {
+					const getZoom = () => Number.parseFloat(getComputedStyle(document.documentElement).zoom) || 1;
+					const svgNs = "http://www.w3.org/2000/svg";
+					const wrap = document.createElement("div");
+					wrap.setAttribute("data-demoreel-arrow", "");
+					wrap.style.cssText = [
+						"position:fixed",
+						"pointer-events:none",
+						"z-index:2147483647",
+						"opacity:0",
+						"transition:opacity 180ms ease-out",
+					].join(";");
+					const svg = document.createElementNS(svgNs, "svg");
+					svg.setAttribute("viewBox", "0 0 100 100");
+					svg.style.cssText = "width:100%;height:100%;overflow:visible;filter:drop-shadow(0 2px 6px rgba(0,0,0,0.45))";
+					const vecs: Record<string, [number, number, number, number]> = {
+						down: [50, 12, 50, 88],
+						up: [50, 88, 50, 12],
+						right: [12, 50, 88, 50],
+						left: [88, 50, 12, 50],
+						"down-right": [16, 16, 84, 84],
+						"down-left": [84, 16, 16, 84],
+						"up-right": [16, 84, 84, 16],
+						"up-left": [84, 84, 16, 16],
+					};
+					const [x1, y1, x2, y2] = vecs[o.direction] ?? vecs["down-right"];
+					const ang = Math.atan2(y2 - y1, x2 - x1);
+					const head = 24;
+					const hx1 = x2 - head * Math.cos(ang - Math.PI / 6);
+					const hy1 = y2 - head * Math.sin(ang - Math.PI / 6);
+					const hx2 = x2 - head * Math.cos(ang + Math.PI / 6);
+					const hy2 = y2 - head * Math.sin(ang + Math.PI / 6);
+					const sw = Math.max(4, o.strokeWidth * 2);
+					const line = document.createElementNS(svgNs, "line");
+					line.setAttribute("x1", String(x1));
+					line.setAttribute("y1", String(y1));
+					line.setAttribute("x2", String(x2));
+					line.setAttribute("y2", String(y2));
+					line.setAttribute("stroke", o.color);
+					line.setAttribute("stroke-width", String(sw));
+					line.setAttribute("stroke-linecap", "round");
+					const poly = document.createElementNS(svgNs, "polyline");
+					poly.setAttribute("points", `${hx1},${hy1} ${x2},${y2} ${hx2},${hy2}`);
+					poly.setAttribute("fill", "none");
+					poly.setAttribute("stroke", o.color);
+					poly.setAttribute("stroke-width", String(sw));
+					poly.setAttribute("stroke-linecap", "round");
+					poly.setAttribute("stroke-linejoin", "round");
+					svg.append(line, poly);
+					wrap.appendChild(svg);
+
+					const updatePos = () => {
+						if (!el.isConnected) {
+							wrap.style.display = "none";
+							return;
+						}
+						const r = el.getBoundingClientRect();
+						if (r.width === 0 && r.height === 0) {
+							wrap.style.display = "none";
+							return;
+						}
+						const z = getZoom();
+						const tx = r.left / z;
+						const ty = r.top / z;
+						const tw = r.width / z;
+						const th = r.height / z;
+						const sizePx = Math.max(28, (Math.min(window.innerWidth, window.innerHeight) / z) * (o.sizePct / 100));
+						const gap = 8;
+						let x = tx + tw / 2 - sizePx / 2;
+						let y = ty + th / 2 - sizePx / 2;
+						if (o.direction === "down") y = ty - sizePx - gap;
+						else if (o.direction === "up") y = ty + th + gap;
+						else if (o.direction === "right") x = tx - sizePx - gap;
+						else if (o.direction === "left") x = tx + tw + gap;
+						else if (o.direction === "down-right") {
+							x = tx - sizePx - gap * 0.5;
+							y = ty - sizePx - gap * 0.5;
+						} else if (o.direction === "down-left") {
+							x = tx + tw + gap * 0.5;
+							y = ty - sizePx - gap * 0.5;
+						} else if (o.direction === "up-right") {
+							x = tx - sizePx - gap * 0.5;
+							y = ty + th + gap * 0.5;
+						} else if (o.direction === "up-left") {
+							x = tx + tw + gap * 0.5;
+							y = ty + th + gap * 0.5;
+						}
+						wrap.style.display = "";
+						wrap.style.left = `${x}px`;
+						wrap.style.top = `${y}px`;
+						wrap.style.width = `${sizePx}px`;
+						wrap.style.height = `${sizePx}px`;
+					};
+					updatePos();
+					document.documentElement.appendChild(wrap);
+					let alive = true;
+					let raf = 0;
+					const track = () => {
+						if (!alive) return;
+						updatePos();
+						raf = requestAnimationFrame(track);
+					};
+					requestAnimationFrame(() => {
+						wrap.style.opacity = "1";
+						raf = requestAnimationFrame(track);
+					});
+					setTimeout(
+						() => {
+							wrap.style.opacity = "0";
+							setTimeout(() => {
+								alive = false;
+								cancelAnimationFrame(raf);
+								wrap.remove();
+							}, 220);
+						},
+						Math.max(0, o.duration - 220),
+					);
+				},
+				{ duration, direction, color, strokeWidth, sizePct },
+			);
 		}
 		this.arrows.push({
 			startMs,
 			endMs,
 			...(box ? { box } : {}),
 			...(rect ? { rect } : {}),
-			direction: opts.direction ?? "down-right",
+			direction,
 			color: opts.color,
 			strokeWidth: opts.strokeWidth,
 			size: opts.size,
+			mode: loc ? "dom" : "overlay",
 			label,
 		});
 		this.record({

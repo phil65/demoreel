@@ -367,7 +367,8 @@ export function arrowAnnotations(
 	opts: { viewport: Viewport; layout: StageLayout; zoomRegions?: ZoomRegion[]; startZIndex?: number },
 ) {
 	const z0 = opts.startZIndex ?? 1;
-	return arrows.map((a, i) => {
+	const overlayArrows = arrows.filter((a) => a.mode !== "dom");
+	return overlayArrows.map((a, i) => {
 		const sizePct = Math.min(40, Math.max(3, a.size ?? 9));
 		let rect: { x: number; y: number; width: number; height: number };
 		if (a.rect) {
