@@ -327,4 +327,162 @@ describe("OpenScreen blur, arrow, image/watermark, captionAnimation, showBlur, a
 		);
 		expect(superseded.map((c) => c.text)).toEqual(["Winner"]);
 	});
+
+	it("applies look.crop to stage layout, native aspect ratio, zooms, annotations, and marks (#9)", async () => {
+		const { buildMarks } = await import("../src/marks.ts");
+		const { deriveZoomRegions } = await import("../src/zoom.ts");
+		const vp = { width: 640, height: 360 };
+		const crop = { x: 0.5, y: 0, width: 0.5, height: 1 };
+
+		// native aspect ratio reflects cropped dimensions (320x360 => 8/9)
+		const native = stageLayout(vp, { padding: 0, aspectRatio: "native", crop });
+		expect(native.aspect).toBeCloseTo(320 / 360, 4);
+		expect(native.video.x).toBeCloseTo(0, 6);
+		expect(native.video.y).toBeCloseTo(0, 6);
+		expect(native.video.w).toBeCloseTo(1, 6);
+		expect(native.video.h).toBeCloseTo(1, 6);
+
+		// 16:9 with padding=40: cropped 320x360 sits centered at x=0.29..0.71, y=0.08..0.92
+		const layout = stageLayout(vp, { padding: 40, aspectRatio: "16:9", crop });
+		expect(layout.video.w).toBeCloseTo(0.42, 4);
+		expect(layout.video.h).toBeCloseTo(0.84, 4);
+		expect(layout.video.x).toBeCloseTo(0.29, 4);
+		expect(layout.video.y).toBeCloseTo(0.08, 4);
+
+		// Center of cropped right half (480, 180) maps to stage center (0.5, 0.5)
+		const mid = toStage(layout, vp, { x: 480, y: 180 });
+		expect(mid.x).toBeCloseTo(0.5, 4);
+		expect(mid.y).toBeCloseTo(0.5, 4);
+
+		// Button inside crop at (500, 260, 80x40) vs button outside crop at (40, 40, 80x40)
+		const insideBox = { x: 500, y: 260, width: 80, height: 40 };
+		const outsideBox = { x: 40, y: 40, width: 80, height: 40 };
+		const actions = [
+			{
+				kind: "click" as const,
+				startMs: 500,
+				arriveMs: 700,
+				endMs: 800,
+				box: outsideBox,
+				point: { x: 80, y: 60 },
+				zoom: true,
+				label: "outside",
+			},
+			{
+				kind: "click" as const,
+				startMs: 2500,
+				arriveMs: 2700,
+				endMs: 2800,
+				box: insideBox,
+				point: { x: 540, y: 280 },
+				zoom: true,
+				label: "inside",
+			},
+		];
+
+		// Outside target gets no zoom; inside target zooms using cropped stage coords
+		const zooms = deriveZoomRegions(actions, vp, 5000, {}, layout);
+		expect(zooms).toHaveLength(1);
+		expect(zooms[0].startMs).toBeGreaterThan(2000);
+		expect(zooms[0].focus.cx).toBeCloseTo(0.5, 3);
+
+		// Marks omit outside target & click point, and place inside click point using cropped stage coords
+		const marks = buildMarks({
+			viewport: vp,
+			durationMs: 5000,
+			actions,
+			captions: [],
+			blurs: [
+				{ startMs: 0, endMs: "end", box: outsideBox, mode: "overlay", label: "out-blur" },
+				{ startMs: 0, endMs: "end", box: insideBox, mode: "overlay", label: "in-blur" },
+			],
+			arrows: [
+				{ startMs: 100, endMs: 1000, box: outsideBox, direction: "down", label: "out-arrow" },
+				{ startMs: 100, endMs: 1000, box: insideBox, direction: "down", label: "in-arrow" },
+			],
+			zoomRegions: [],
+			layout,
+			look: DEFAULT_LOOK,
+		});
+		expect(marks.points).toHaveLength(1);
+		expect(marks.points[0].label).toBe("click inside");
+		// (540/640 - 0.5)/0.5 = 0.6875 -> 0.29 + 0.6875*0.42 = 0.57875
+		expect(marks.points[0].x).toBeCloseTo(0.5788, 3);
+		expect(marks.regions.filter((r) => r.kind === "target").map((r) => r.label)).toEqual(["click inside"]);
+		expect(marks.regions.filter((r) => r.kind === "blur").map((r) => r.label)).toEqual(["in-blur"]);
+		expect(marks.regions.filter((r) => r.kind === "arrow").map((r) => r.label)).toEqual(["in-arrow"]);
+
+		// buildProject uses the same cropped layout for overlay blur/arrow positions and omits out-of-crop ones
+		const proj = buildProject({
+			videoPath: "/tmp/in.mp4",
+			viewport: vp,
+			durationMs: 5000,
+			zoomRegions: [],
+			captions: [],
+			blurs: [
+				{ startMs: 0, endMs: "end", box: outsideBox, mode: "overlay", label: "out-blur" },
+				{ startMs: 0, endMs: "end", box: insideBox, mode: "overlay", label: "in-blur" },
+			],
+			arrows: [
+				{ startMs: 100, endMs: 1000, box: outsideBox, direction: "down", label: "out-arrow" },
+				{ startMs: 100, endMs: 1000, box: insideBox, direction: "down", label: "in-arrow" },
+			],
+			look: { crop },
+		});
+		expect(proj.editor.annotationRegions.filter((a) => a.type === "blur")).toHaveLength(1);
+		expect(proj.editor.annotationRegions.filter((a) => a.type === "figure")).toHaveLength(1);
+		const blurAnn = proj.editor.annotationRegions.find((a) => a.type === "blur")!;
+		// insideBox padded by 4 => x=496 -> (496/640 - 0.5)/0.5 = 0.55 -> 0.29 + 0.55*0.42 = 0.521 -> 52.1%
+		expect(blurAnn.position.x).toBeCloseTo(52.1, 1);
+	});
+
+	it("rezoom --show-keys preserves manual OpenScreen editor edits while applying explicit look overrides (#15)", async () => {
+		const fs = await import("node:fs");
+		const os = await import("node:os");
+		const path = await import("node:path");
+		const { compose, rezoom } = await import("../src/compose.ts");
+		const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "demoreel-rezoom-"));
+		try {
+			const videoPath = path.join(tmp, "recording.mp4");
+			fs.writeFileSync(videoPath, "");
+			const res = compose({
+				name: "demo",
+				outDir: tmp,
+				videoPath,
+				durationMs: 4000,
+				frameCount: 30,
+				viewport: { width: 1280, height: 720 },
+				frameSize: { width: 1280, height: 720 },
+				actions: [{ kind: "press", startMs: 1000, arriveMs: 1000, endMs: 1100, text: "Control+K", label: "Control+K" }],
+				captions: [],
+				samples: [],
+				frameTimes: [],
+				timings: {},
+			});
+			// Simulate manual edits in OpenScreen GUI
+			const edited = JSON.parse(fs.readFileSync(res.projectPath, "utf8"));
+			edited.editor.wallpaper = "#112233";
+			edited.editor.padding = 12;
+			edited.editor.borderRadius = 24;
+			edited.editor.cursorTheme = "minimal";
+			fs.writeFileSync(res.projectPath, JSON.stringify(edited, null, 2));
+
+			// rezoom with showKeys should keep all manual editor edits and add the keycap annotation
+			const afterKeys = rezoom(tmp, { look: { showKeys: true } });
+			expect(afterKeys.project.editor.wallpaper).toBe("#112233");
+			expect(afterKeys.project.editor.padding).toBe(12);
+			expect(afterKeys.project.editor.borderRadius).toBe(24);
+			expect(afterKeys.project.editor.cursorTheme).toBe("minimal");
+			expect(afterKeys.project.editor.annotationRegions.some((a) => a.id === "keycap-1")).toBe(true);
+
+			// rezoom with an explicit look override (e.g. crop + padding) updates only those fields
+			const afterOverride = rezoom(tmp, { look: { padding: 25, crop: { x: 0.1, y: 0, width: 0.8, height: 1 } } });
+			expect(afterOverride.project.editor.wallpaper).toBe("#112233");
+			expect(afterOverride.project.editor.borderRadius).toBe(24);
+			expect(afterOverride.project.editor.padding).toBe(25);
+			expect(afterOverride.project.editor.cropRegion).toEqual({ x: 0.1, y: 0, width: 0.8, height: 1 });
+		} finally {
+			fs.rmSync(tmp, { recursive: true, force: true });
+		}
+	});
 });

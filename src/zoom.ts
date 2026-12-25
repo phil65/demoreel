@@ -8,9 +8,9 @@
  *
  * Explicit `scene.zoom()` calls become manual regions that win over automatic ones.
  */
-import { DEPTH_SCALES, type StageLayout, stageLayout, toStage } from "./layout.ts";
+import { clipBoxToCrop, DEFAULT_CROP, DEPTH_SCALES, type StageLayout, stageLayout, toStage } from "./layout.ts";
 import { DEFAULT_LOOK } from "./project.ts";
-import type { ActionRecord, Box, Depth, Viewport, ZoomHint, ZoomRegion } from "./types.ts";
+import type { ActionRecord, Box, CropRegion, Depth, Viewport, ZoomHint, ZoomRegion } from "./types.ts";
 
 export { DEPTH_SCALES } from "./layout.ts";
 
@@ -110,7 +110,13 @@ interface Pending {
 
 const hintOf = (a: ActionRecord) => (typeof a.zoom === "object" ? a.zoom : undefined);
 
-function autoRegions(actions: ActionRecord[], vp: Viewport, opts: ZoomOptions, frac: { w: number; h: number }) {
+function autoRegions(
+	actions: ActionRecord[],
+	vp: Viewport,
+	opts: ZoomOptions,
+	frac: { w: number; h: number },
+	crop: CropRegion,
+) {
 	const out: Pending[] = [];
 	let current: Pending | null = null;
 	const flush = (cutAt?: number) => {
@@ -126,8 +132,10 @@ function autoRegions(actions: ActionRecord[], vp: Viewport, opts: ZoomOptions, f
 			continue;
 		}
 		if (a.kind === "zoom") continue;
-		const target = a.zoomBox ?? a.box;
-		if (!target || !a.zoom) continue;
+		const rawTarget = a.zoomBox ?? a.box;
+		if (!rawTarget || !a.zoom) continue;
+		const target = clipBoxToCrop(rawTarget, vp, crop);
+		if (!target) continue;
 		const hint = hintOf(a);
 		const depth = depthForBox(target, vp, opts, hint, frac);
 		if (depth === null) continue;
@@ -155,13 +163,21 @@ function autoRegions(actions: ActionRecord[], vp: Viewport, opts: ZoomOptions, f
 }
 
 /** Explicit `scene.zoom()` regions. */
-function manualRegions(actions: ActionRecord[], vp: Viewport, opts: ZoomOptions, frac: { w: number; h: number }) {
+function manualRegions(
+	actions: ActionRecord[],
+	vp: Viewport,
+	opts: ZoomOptions,
+	frac: { w: number; h: number },
+	crop: CropRegion,
+) {
 	const out: Pending[] = [];
 	for (const a of actions) {
 		if (a.kind !== "zoom" || !a.box) continue;
+		const target = clipBoxToCrop(a.box, vp, crop);
+		if (!target) continue;
 		const hint = hintOf(a);
-		const depth = depthForBox(a.box, vp, { ...opts, maxDepth: 6 }, hint, frac) ?? 1;
-		out.push({ startMs: a.startMs, endMs: a.endMs, box: a.box, depth, hint, manual: true });
+		const depth = depthForBox(target, vp, { ...opts, maxDepth: 6 }, hint, frac) ?? 1;
+		out.push({ startMs: a.startMs, endMs: a.endMs, box: target, depth, hint, manual: true });
 	}
 	return out;
 }
@@ -192,9 +208,10 @@ export function deriveZoomRegions(
 	layout: StageLayout = stageLayout(vp, DEFAULT_LOOK),
 ): ZoomRegion[] {
 	const opts = { ...DEFAULT_ZOOM_OPTIONS, ...partial };
-	const frac = { w: layout.video.w, h: layout.video.h };
-	const manual = manualRegions(actions, vp, opts, frac);
-	const auto = opts.auto ? subtractManual(autoRegions(actions, vp, opts, frac), manual) : [];
+	const crop = layout.crop ?? DEFAULT_CROP;
+	const frac = { w: layout.video.w / crop.width, h: layout.video.h / crop.height };
+	const manual = manualRegions(actions, vp, opts, frac, crop);
+	const auto = opts.auto ? subtractManual(autoRegions(actions, vp, opts, frac, crop), manual) : [];
 	return [...auto, ...manual]
 		.map((r) => ({ ...r, startMs: Math.max(0, r.startMs), endMs: Math.min(durationMs, r.endMs) }))
 		.filter((r) => r.endMs - r.startMs > opts.minDurationMs)

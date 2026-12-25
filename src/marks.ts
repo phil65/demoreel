@@ -10,9 +10,11 @@ import {
 	applyCamera,
 	boxToStage,
 	cameraAt,
+	clipRect,
 	clipUnit,
 	DEPTH_SCALES,
 	type NormRect,
+	pointInCrop,
 	type StageLayout,
 	toStage,
 	zoomProgress,
@@ -97,7 +99,9 @@ export function targetRects(input: Pick<MarksInput, "actions" | "viewport" | "la
 		if (!a.box || a.kind === "zoom" || a.kind === "blur" || a.kind === "arrow" || a.kind === "image") continue;
 		// Sample the camera once the cursor has landed (zoom is then (nearly) complete).
 		const t = Math.min(a.endMs, a.arriveMs + 300);
-		const rect = clipUnit(applyCamera(boxToStage(input.layout, input.viewport, a.box), input.zoomRegions, t));
+		const cropped = clipRect(boxToStage(input.layout, input.viewport, a.box), input.layout.video);
+		if (!cropped) continue;
+		const rect = clipUnit(applyCamera(cropped, input.zoomRegions, t));
 		if (rect) out.push({ action: a, startMs: a.kind === "highlight" ? a.startMs : a.arriveMs, endMs: a.endMs, rect });
 	}
 	return out;
@@ -171,6 +175,7 @@ export function buildMarks(input: MarksInput): Marks {
 	}
 	for (const a of input.actions) {
 		if (a.point && (a.kind === "click" || a.kind === "select" || a.kind === "type")) {
+			if (!pointInCrop(a.point, vp, layout.crop)) continue;
 			const t = a.kind === "type" ? a.arriveMs : a.endMs;
 			const p = applyCamera({ ...toStage(layout, vp, a.point), w: 0, h: 0 }, zr, t);
 			if (p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1) {
@@ -223,7 +228,9 @@ export function buildMarks(input: MarksInput): Marks {
 				width: b.box.width + pad * 2,
 				height: b.box.height + pad * 2,
 			};
-			rect = clipUnit(applyCamera(boxToStage(layout, vp, padded), zr, sampleT));
+			const cropped = clipRect(boxToStage(layout, vp, padded), layout.video);
+			if (!cropped) continue;
+			rect = clipUnit(applyCamera(cropped, zr, sampleT));
 		}
 		marks.regions.push({
 			start,
@@ -241,8 +248,10 @@ export function buildMarks(input: MarksInput): Marks {
 		if (a.rect) {
 			rect = clipUnit({ x: a.rect.x / 100, y: a.rect.y / 100, w: a.rect.width / 100, h: a.rect.height / 100 });
 		} else if (a.box) {
+			const cropped = clipRect(boxToStage(layout, vp, a.box), layout.video);
+			if (!cropped) continue;
 			const sampleT = Math.min(a.endMs, a.startMs + Math.min(350, (a.endMs - a.startMs) / 2));
-			const stage = applyCamera(boxToStage(layout, vp, a.box), zr, sampleT);
+			const stage = applyCamera(cropped, zr, sampleT);
 			const r = arrowRectForTarget(stage, a.direction, sizePct);
 			rect = clipUnit({ x: r.x / 100, y: r.y / 100, w: r.width / 100, h: r.height / 100 });
 		}

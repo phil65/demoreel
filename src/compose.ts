@@ -99,7 +99,21 @@ export interface ComposeResult {
 	project: ReturnType<typeof buildProject>;
 }
 
-export function compose(input: ComposeInput, opts: { keepProjectFrom?: string } = {}): ComposeResult {
+const LOOK_TO_EDITOR_FIELD: Partial<Record<keyof LookOptions, keyof ReturnType<typeof buildProject>["editor"]>> = {
+	wallpaper: "wallpaper",
+	padding: "padding",
+	borderRadius: "borderRadius",
+	shadowIntensity: "shadowIntensity",
+	showBlur: "showBlur",
+	motionBlurAmount: "motionBlurAmount",
+	crop: "cropRegion",
+	aspectRatio: "aspectRatio",
+};
+
+export function compose(
+	input: ComposeInput,
+	opts: { keepProjectFrom?: string; lookOverrides?: Partial<LookOptions> } = {},
+): ComposeResult {
 	const look = { ...DEFAULT_LOOK, ...input.look };
 	const layout = stageLayout(input.viewport, look);
 	const zoomRegions = deriveZoomRegions(input.actions, input.viewport, input.durationMs, input.zoom, layout);
@@ -161,18 +175,23 @@ export function compose(input: ComposeInput, opts: { keepProjectFrom?: string } 
 		baseDir: input.baseDir,
 	});
 	if (opts.keepProjectFrom && fs.existsSync(opts.keepProjectFrom)) {
-		// rezoom: keep edits made in OpenScreen, replace only the derived regions.
+		// rezoom: keep edits made in OpenScreen, replace only derived regions + explicitly overridden look fields.
 		const prev = JSON.parse(fs.readFileSync(opts.keepProjectFrom, "utf8"));
-		project = {
-			...prev,
-			editor: {
-				...prev.editor,
-				zoomRegions,
-				trimRegions,
-				speedRegions,
-				annotationRegions: project.editor.annotationRegions,
-			},
+		const editor = {
+			...prev.editor,
+			zoomRegions,
+			trimRegions,
+			speedRegions,
+			annotationRegions: project.editor.annotationRegions,
 		};
+		if (opts.lookOverrides) {
+			for (const [k, v] of Object.entries(opts.lookOverrides)) {
+				if (v === undefined) continue;
+				const editorKey = LOOK_TO_EDITOR_FIELD[k as keyof LookOptions];
+				if (editorKey) editor[editorKey] = project.editor[editorKey];
+			}
+		}
+		project = { ...prev, editor };
 	}
 	fs.writeFileSync(projectPath, JSON.stringify(project, null, 2));
 	const cursorPath = `${input.videoPath}.cursor.json`;
@@ -342,6 +361,6 @@ export function rezoom(
 			voice: tl.options?.voice,
 			music: tl.options?.music,
 		},
-		{ keepProjectFrom: overrides.look ? undefined : projectPath },
+		{ keepProjectFrom: projectPath, lookOverrides: overrides.look },
 	);
 }
