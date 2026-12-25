@@ -37,7 +37,9 @@ describe("idle detection", () => {
 
 	it("trims idle stretches keeping keepMs, or speeds them up", () => {
 		const { trimRegions } = deriveIdleRegions({ ...base, actions }, { keepMs: 600 });
-		expect(trimRegions[0].endMs - trimRegions[0].startMs).toBeCloseTo(5850 - 1250 - 600, -1);
+		// [1250+300=1550 -> 1600, 5850-300=5550 -> 5500] (snapped inward to 100ms grid)
+		expect(trimRegions[0].startMs).toBe(1600);
+		expect(trimRegions[0].endMs).toBe(5500);
 		const { speedRegions, trimRegions: none } = deriveIdleRegions({ ...base, actions }, { mode: "speed", speed: 4 });
 		expect(none).toEqual([]);
 		expect(speedRegions[0].speed).toBe(4);
@@ -51,6 +53,31 @@ describe("idle detection", () => {
 		const speeds = [{ id: "s", startMs: 1000, endMs: 3000, speed: 4 }];
 		expect(sourceToOutputMs(3000, [], speeds)).toBe(1500);
 		expect(sourceToOutputMs(5000, [], speeds)).toBe(3500);
+	});
+
+	it("snaps derived idle cuts to 100ms grid and matches OpenScreen per-segment frame rounding (#19)", () => {
+		const { trimRegions } = deriveIdleRegions({ ...base, actions }, { keepMs: 600 });
+		expect(trimRegions.length).toBeGreaterThan(0);
+		for (const r of trimRegions) {
+			expect(r.startMs % 100).toBe(0);
+			expect(r.endMs % 100).toBe(0);
+		}
+		// Exact repro from #19: 25 arbitrary trims on a 41s recording
+		// OpenScreen places the 40s white frame at 9267 ms (30 fps) / 9533 ms (15 fps),
+		// whereas continuous math drifts to 8900 ms (off by 367 ms / 633 ms).
+		const trims = Array.from({ length: 25 }, (_, i) => {
+			const startMs = i * 1550 + 300 + ((i * 37) % 200);
+			return { id: `trim-${i + 1}`, startMs, endMs: startMs + 1200 + ((i * 53) % 100) };
+		});
+		expect(Math.abs(sourceToOutputMs(40_000, trims, [], 30) - 9267)).toBeLessThan(1000 / 30);
+		expect(Math.abs(sourceToOutputMs(40_000, trims, [], 15) - 9533)).toBeLessThan(1000 / 15);
+		// With 100ms-snapped trims, continuous and 30fps match identically
+		const snapped = trims.map((r) => ({
+			...r,
+			startMs: Math.ceil(r.startMs / 100) * 100,
+			endMs: Math.floor(r.endMs / 100) * 100,
+		}));
+		expect(Math.round(sourceToOutputMs(40_000, snapped, [], 30))).toBe(Math.round(sourceToOutputMs(40_000, snapped)));
 	});
 });
 
