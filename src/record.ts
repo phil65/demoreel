@@ -10,7 +10,7 @@ import { type LookOptions, resolveImageDataUrl } from "./project.ts";
 import { ScreencastRecorder } from "./recorder.ts";
 import type { CursorStyle } from "./render.ts";
 import type { ScenarioStage } from "./stage-spec.ts";
-import { type ClickRippleOptions, type PacingOptions, Scene, type SceneClock } from "./scene.ts";
+import { addRedactRule, type ClickRippleOptions, type PacingOptions, Scene, type SceneClock } from "./scene.ts";
 import { type StaticServer, serveStatic } from "./server.ts";
 import type { ActionRecord, RecordingResult, Viewport, VoiceCue } from "./types.ts";
 import type { VoiceConfig } from "./voice.ts";
@@ -190,18 +190,10 @@ async function openScenarioSession(input: Scenario, opts: SessionOptions): Promi
 			}, scenario.cssZoom);
 		}
 		if (scenario.redact && scenario.redact.length > 0) {
-			const selectorList = scenario.redact.join(", ");
-			await context.addInitScript((sel) => {
-				const inject = () => {
-					if (document.getElementById("demoreel-redact-style")) return;
-					const style = document.createElement("style");
-					style.id = "demoreel-redact-style";
-					style.textContent = `${sel} { filter: blur(9px) !important; user-select: none !important; }`;
-					(document.head ?? document.documentElement)?.appendChild(style);
-				};
-				inject();
-				document.addEventListener("DOMContentLoaded", inject);
-			}, selectorList);
+			await context.addInitScript(addRedactRule, {
+				id: "demoreel-redact-style",
+				css: `${scenario.redact.join(", ")} { filter: blur(9px) !important; user-select: none !important; }`,
+			});
 		}
 		const page = await context.newPage();
 		const close = async () => {
