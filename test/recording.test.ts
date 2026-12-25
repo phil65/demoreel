@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { launchChromium } from "../src/env.ts";
-import { recordScenario } from "../src/record.ts";
+import { dryRunScenario, recordScenario } from "../src/record.ts";
 import type { Scene } from "../src/scene.ts";
 
 const hasChromium = await launchChromium()
@@ -16,6 +16,16 @@ const hasChromium = await launchChromium()
 const hasFfmpeg = spawnSync("ffmpeg", ["-version"]).status === 0;
 
 const html = (body: string) => `data:text/html,${encodeURIComponent(`<!doctype html><body style="margin:0">${body}`)}`;
+
+describe("scenario names", () => {
+	it("have to be plain file names, checked before anything is recorded", async () => {
+		for (const name of ["checkout/pro", "..\\up", "."]) {
+			const scenario = { name, run: async () => {} };
+			await expect(recordScenario(scenario), name).rejects.toThrow("plain file name");
+			await expect(dryRunScenario(scenario), name).rejects.toThrow("plain file name");
+		}
+	});
+});
 
 describe.skipIf(!hasChromium || !hasFfmpeg)("recordScenario", () => {
 	let tmp = "";

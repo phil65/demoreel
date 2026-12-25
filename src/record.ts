@@ -9,7 +9,7 @@ import { type MusicInput, normalizeMusicConfig } from "./music.ts";
 import { type LookOptions, resolveImageDataUrl } from "./project.ts";
 import { ScreencastRecorder } from "./recorder.ts";
 import type { CursorStyle } from "./render.ts";
-import type { ScenarioStage } from "./stage-spec.ts";
+import { FILE_STEM, type ScenarioStage } from "./stage-spec.ts";
 import { addRedactRule, type ClickRippleOptions, type PacingOptions, Scene, type SceneClock } from "./scene.ts";
 import { type StaticServer, serveStatic } from "./server.ts";
 import type { ActionRecord, RecordingResult, Viewport, VoiceCue } from "./types.ts";
@@ -148,6 +148,12 @@ interface ScenarioSession {
 }
 
 function mergeScenario(input: Scenario, overrides?: Partial<Omit<Scenario, "run" | "name">>): Scenario {
+	if (input.name && !FILE_STEM.test(input.name)) {
+		throw new DemoreelError(
+			`scenario name "${input.name}" is not a plain file name`,
+			"it names the output files; for another directory use --out",
+		);
+	}
 	const voice = input.voice || overrides?.voice ? { ...input.voice, ...overrides?.voice } : undefined;
 	const scenario: Scenario = { ...input, ...overrides, ...(voice ? { voice } : {}) };
 	if (!scenario.name || typeof scenario.run !== "function") {
