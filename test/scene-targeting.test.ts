@@ -1,0 +1,208 @@
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { launchChromium } from "../src/env.ts";
+import { dryRunScenario, recordScenario } from "../src/record.ts";
+
+const hasChromium = await launchChromium()
+	.then(async (b) => {
+		await b.close();
+		return true;
+	})
+	.catch(() => false);
+const hasFfmpeg = spawnSync("ffmpeg", ["-version"]).status === 0;
+
+describe.skipIf(!hasChromium)("Scene targeting, scrolling, iframes, actionability and navigation", () => {
+	it("clicks and types into targets inside an iframe with accurate main-page coordinates (#4)", async () => {
+		let outerVal = "";
+		let innerVal = "";
+		const css = "<!doctype html><style>body{margin:0}input{display:block;height:30px;width:120px}</style>";
+		const res = await dryRunScenario({
+			name: "iframe",
+			viewport: { width: 640, height: 360 },
+			async run(scene) {
+				await scene.page.route("http://demo.test/**", (r) =>
+					r.fulfill({
+						contentType: "text/html",
+						body:
+							css +
+							(r.request().url().endsWith("/in")
+								? "<input id=inner>"
+								: "<input id=outer><iframe src=/in style='position:absolute;left:300px;top:150px;width:200px;height:100px;border:4px solid #000;padding:6px'></iframe>"),
+					}),
+				);
+				await scene.goto("http://demo.test/");
+				const field = scene.page.frameLocator("iframe").locator("#inner");
+				await scene.type(field, "hello");
+				outerVal = await scene.page.locator("#outer").inputValue();
+				innerVal = await field.inputValue();
+			},
+		});
+		expect(res.ok).toBe(true);
+		expect(outerVal).toBe("");
+		expect(innerVal).toBe("hello");
+		const box = res.actions.find((a) => a.kind === "type")?.box;
+		expect(box).toBeTruthy();
+		expect(box!.x).toBeGreaterThanOrEqual(308);
+		expect(box!.y).toBeGreaterThanOrEqual(158);
+	});
+
+	it("scrolls targets inside scroll containers and horizontal scrollers into view (#5)", async () => {
+		const head =
+			"<!doctype html><script>addEventListener('mousedown',e=>window.hit=e.target.id||e.target.tagName,true)</script><style>body{margin:0}button{height:30px;display:block}</style>";
+		const items = Array.from({ length: 60 }, (_, i) => `<button id=b${i}>b${i}</button>`).join("");
+		const cases: Array<[string, string, string]> = [
+			[
+				"clipped-short-list",
+				"#b5",
+				`<div style="height:80px;overflow:auto">${items}</div><button id=other style="width:300px;height:200px">other</button>`,
+			],
+			["far-down-top-list", "#b20", `<div style="height:100px;overflow:auto">${items}</div>`],
+			["right-of-viewport", "#x", `<div style="width:2000px"><button id=x style="margin-left:1200px">x</button></div>`],
+			[
+				"horizontal-scroller",
+				"#x",
+				`<div style="width:300px;overflow:auto"><div style="width:2000px"><button id=x style="margin-left:400px;width:80px">x</button></div></div>`,
+			],
+		];
+		for (const [name, sel, body] of cases) {
+			let hit = "";
+			const res = await dryRunScenario({
+				name,
+				viewport: { width: 640, height: 360 },
+				async run(scene) {
+					await scene.goto(`data:text/html,${encodeURIComponent(head + body)}`);
+					await scene.click(sel);
+					hit = await scene.page.evaluate(() => (window as unknown as { hit?: string }).hit ?? "nothing");
+				},
+			});
+			expect(res.ok, `${name}: ${res.error?.message}`).toBe(true);
+			expect(hit, name).toBe(sel.slice(1));
+		}
+	});
+
+	it("scrolls inside a container accurately under cssZoom (#13)", async () => {
+		const url = `data:text/html,${encodeURIComponent(
+			`<!doctype html><script>addEventListener('mousedown',e=>window.hit=e.target.id||e.target.tagName,true)</script><style>button{display:block;height:30px}</style><div id=list style="height:200px;overflow:auto">${Array.from({ length: 60 }, (_, i) => `<button id=b${i}>b${i}</button>`).join("")}</div>`,
+		)}`;
+		for (const id of ["b20", "b50"]) {
+			let hit = "";
+			const res = await dryRunScenario({
+				name: `zoom-${id}`,
+				viewport: { width: 640, height: 360 },
+				cssZoom: 1.5,
+				async run(scene) {
+					await scene.goto(url);
+					await scene.click(`#${id}`);
+					hit = await scene.page.evaluate(() => (window as unknown as { hit?: string }).hit ?? "nothing");
+				},
+			});
+			expect(res.ok, `${id}: ${res.error?.message}`).toBe(true);
+			expect(hit, id).toBe(id);
+		}
+	});
+
+	it("fails dryRun when target is covered or disabled, and tracks layout shifts during travel (#6)", async () => {
+		const html = (body: string) =>
+			`data:text/html,${encodeURIComponent(`<!doctype html><script>addEventListener('mousedown',e=>window.hit=e.target.id||e.target.tagName,true)</script><style>body{margin:0}button{display:block;width:200px;height:40px}</style>${body}`)}`;
+
+		const covered = await dryRunScenario({
+			name: "covered",
+			viewport: { width: 640, height: 360 },
+			async run(scene) {
+				await scene.goto(
+					html(`<button id=t>Save</button><div id=backdrop style="position:fixed;inset:0;background:#0008"></div>`),
+				);
+				await scene.click("#t");
+			},
+		});
+		expect(covered.ok).toBe(false);
+		expect(covered.error?.message).toMatch(/covered.*backdrop/i);
+
+		const disabled = await dryRunScenario({
+			name: "disabled",
+			viewport: { width: 640, height: 360 },
+			async run(scene) {
+				await scene.goto(html(`<button id=t disabled>Save</button>`));
+				await scene.click("#t");
+			},
+		});
+		expect(disabled.ok).toBe(false);
+		expect(disabled.error?.message).toMatch(/disabled/i);
+
+		if (hasFfmpeg) {
+			const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "demoreel-shift-"));
+			try {
+				let hit = "";
+				await recordScenario(
+					{
+						name: "shift",
+						viewport: { width: 640, height: 360 },
+						async run(scene) {
+							await scene.goto(
+								html(
+									`<button id=save>Save</button><button id=delete>Delete</button><script>setTimeout(()=>{const b=document.createElement('div');b.style.height='60px';document.body.prepend(b)},400)</script>`,
+								),
+							);
+							await scene.click("#delete");
+							hit = await scene.page.evaluate(() => (window as unknown as { hit?: string }).hit ?? "nothing");
+						},
+					},
+					{ outDir: tmp },
+				);
+				expect(hit).toBe("delete");
+			} finally {
+				fs.rmSync(tmp, { recursive: true, force: true });
+			}
+		}
+	}, 20_000);
+
+	it.skipIf(!hasFfmpeg)(
+		"click({ navigates: true }) records click endMs at press time and ends zoom on navigation (#10)",
+		async () => {
+			const srv = http.createServer((q, r) => {
+				const send = (b: string) => r.writeHead(200, { "content-type": "text/html" }).end(b);
+				if (q.url === "/next") setTimeout(() => send("<h1>New page</h1>"), 1200);
+				else send("<a id=go href=/next style='position:absolute;right:20px;bottom:20px'>Next</a>");
+			});
+			await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+			const port = (srv.address() as { port: number }).port;
+			const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "demoreel-nav-"));
+			try {
+				let newPageMs = 0;
+				const rec = await recordScenario(
+					{
+						name: "nav",
+						viewport: { width: 640, height: 360 },
+						async run(scene) {
+							await scene.goto(`http://127.0.0.1:${port}/`);
+							scene.page.once("domcontentloaded", () => {
+								newPageMs = scene.now();
+							});
+							await scene.click("#go", { navigates: true });
+							await scene.pause(600);
+						},
+					},
+					{ outDir: tmp },
+				);
+				const pressMs = rec.result.samples.find((s) => s.interactionType === "click")!.timeMs;
+				const clickMarkMs = rec.marks.points[0].t * 1000;
+				// Click mark must be right at press time (within ~250ms), NOT after the 1.2s page load
+				expect(clickMarkMs - pressMs).toBeLessThan(350);
+				expect(newPageMs - clickMarkMs).toBeGreaterThan(700);
+				// A goto action is recorded for the navigation, and zoom ends before/at the new page
+				expect(rec.result.actions.some((a) => a.kind === "goto")).toBe(true);
+				for (const z of rec.zoomRegions) {
+					expect(z.endMs).toBeLessThanOrEqual(newPageMs);
+				}
+			} finally {
+				await new Promise<void>((r) => srv.close(() => r()));
+				fs.rmSync(tmp, { recursive: true, force: true });
+			}
+		},
+		20_000,
+	);
+});
