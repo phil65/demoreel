@@ -10,7 +10,7 @@ import path from "node:path";
 import { type Timeline, readTimeline } from "./compose.ts";
 import { DemoreelError, ffprobeBin, type GpuMode, run } from "./env.ts";
 import { mergeIntervals, sourceToOutputMs } from "./idle.ts";
-import { clipUnit, DEPTH_SCALES, type NormRect, stageLayout } from "./layout.ts";
+import { clipUnit, DEFAULT_CROP, DEPTH_SCALES, type NormRect, stageLayout, type StageLayout } from "./layout.ts";
 import { loadModule, loadScenario } from "./load.ts";
 import { type MarkRegion, type Marks, placeCaptions, type TargetRect } from "./marks.ts";
 import { type MusicInput, muxAudioTracks, normalizeMusicConfig, resolveMusicTrack } from "./music.ts";
@@ -481,11 +481,27 @@ export function planStage(spec: StageSpec, loaded: Record<string, LoadedScreen>,
 		const showCursor = s.cursor ?? ((style?.show ?? true) && frames[id] !== "phone");
 		const viewport = tl?.viewport ?? { width: l.width, height: l.height };
 		const layout = stageLayout(viewport, { padding: 0, aspectRatio: "native" });
-		const images = tl?.images?.length ? imageAnnotations(tl.images, { durationMs: l.durationMs, baseDir: l.dir }) : [];
+		const flat = stageLayout(viewport, { ...DEFAULT_LOOK, ...tl?.options?.look });
+		const blurs = (tl?.blurs ?? []).flatMap((b) => {
+			if (!b.rect || b.mode === "dom") return [b];
+			if (tl!.zoomRegions.some((z) => z.startMs <= b.startMs && b.startMs <= z.endMs)) {
+				warnings.push(
+					`"${id}": the blur at ${(b.startMs / 1000).toFixed(1)}s is a rectangle placed during a zoom, a stage may show ` +
+						"other parts below it: blur an element instead",
+				);
+			}
+			const r = rectOnRecording(b.rect, flat);
+			const cut = clipUnit({ x: r.x / 100, y: r.y / 100, w: r.width / 100, h: r.height / 100 });
+			return cut ? [{ ...b, rect: { x: cut.x * 100, y: cut.y * 100, width: cut.w * 100, height: cut.h * 100 } }] : [];
+		});
+		const images = (tl?.images ?? []).map((img) => ({ ...img, ...moveInside(rectOnRecording(img, flat)) }));
+		const arrows = (tl?.arrows ?? []).map((a) =>
+			a.rect ? { ...a, rect: moveInside(rectOnRecording(a.rect, flat)) } : a,
+		);
 		const annotations = [
-			...blurAnnotations(tl?.blurs ?? [], { viewport, layout, durationMs: l.durationMs }),
-			...images,
-			...arrowAnnotations(tl?.arrows ?? [], { viewport, layout, startZIndex: 100 }),
+			...blurAnnotations(blurs, { viewport, layout, durationMs: l.durationMs }),
+			...(images.length ? imageAnnotations(images, { durationMs: l.durationMs, baseDir: l.dir }) : []),
+			...arrowAnnotations(arrows, { viewport, layout, startZIndex: 100 }),
 		];
 		return {
 			id,
@@ -528,6 +544,33 @@ export function planStage(spec: StageSpec, loaded: Record<string, LoadedScreen>,
 		voiceCues,
 		music: (spec.music as MusicInput | undefined) ?? ids.map((id) => loaded[id].timeline?.options?.music).find(Boolean),
 		warnings,
+	};
+}
+
+type PercentRect = { x: number; y: number; width: number; height: number };
+
+/** A rectangle in percent of the flat picture, with its padding and crop, in percent of the recording: the same place on it. */
+function rectOnRecording(
+	{ x, y, width, height }: PercentRect,
+	{ video, crop = DEFAULT_CROP }: StageLayout,
+): PercentRect {
+	return {
+		x: ((x / 100 - video.x) / video.w) * crop.width * 100 + crop.x * 100,
+		y: ((y / 100 - video.y) / video.h) * crop.height * 100 + crop.y * 100,
+		width: (width / video.w) * crop.width,
+		height: (height / video.h) * crop.height,
+	};
+}
+
+/** Moves an overlay that stood in the padding of the flat picture onto the screen. */
+function moveInside(r: PercentRect): PercentRect {
+	const width = Math.min(100, r.width);
+	const height = Math.min(100, r.height);
+	return {
+		x: Math.max(0, Math.min(100 - width, r.x)),
+		y: Math.max(0, Math.min(100 - height, r.y)),
+		width,
+		height,
 	};
 }
 
