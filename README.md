@@ -164,7 +164,7 @@ Good to know:
 - Captions, keycaps and the watermark stay flat and sharp on top; cursor, arrows, blurs and images
   stick to the screen. Voiceover, music and `trimIdle` work as usual. `look`'s wallpaper, padding
   and crop belong to the flat video and are not used. Blurs, arrows and images given in percent keep
-  their place on the recording.
+  their place on the recording; in a scenario that sets `stage` they are percent of the recording itself.
 - `marks.json` holds positions as seen by the 3D camera, so contact sheets and framesheet checks
   keep working. The run prints a warning if a click happens outside the picture.
 - The camera gets close to the screen: record larger than the output for crisp text, e.g.

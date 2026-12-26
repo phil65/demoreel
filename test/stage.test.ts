@@ -348,6 +348,17 @@ describe("planStage", () => {
 			const { places } = place(look);
 			expect(places, JSON.stringify(look)).toEqual(Array.from({ length: 3 }, () => [50, 50, 25, 10]));
 		}
+		// A scenario made for the stage: percent of the recording, whatever the flat picture looks like.
+		const onStage = planStage(
+			{ screens: { a: { source: "a" } } },
+			{
+				a: recording([], {
+					images: [{ startMs: 0, endMs: 1000, x: 68, y: 10, width: 26, height: 26, src: "data:image/png;base64,AA==" }],
+					options: { look: {}, stage: true } as Timeline["options"],
+				}),
+			},
+		).plan.screens[0].annotations[0];
+		expect(onStage).toMatchObject({ position: { x: 68, y: 10 }, size: { width: 26, height: 26 } });
 		// Over the edge: a blur is cut, the others move onto the screen.
 		const edge = place({}, {}, { ...secret, x: 1824 });
 		expect(edge.places).toEqual([

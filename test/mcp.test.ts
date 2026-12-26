@@ -91,8 +91,9 @@ describe("demoreel MCP server", () => {
 		try {
 			write(
 				"demo.mjs",
-				`import { name } from "./lib/index.mjs"; import { loads } from "pkg"; export default { name: name + loads, async run() {} };`,
+				`import { name } from "./lib/index.mjs"; import { loads } from "pkg"; import "#pkg"; export default { name: name + loads, async run() {} };`,
 			);
+			write("package.json", `{ "type": "module", "imports": { "#pkg": "pkg" } }`);
 			write("lib/index.mjs", `export { name } from "../name.mjs";`);
 			write("name.mjs", `export const name = "old";`);
 			// Packages keep their state, like the browser they may hold.
@@ -102,6 +103,7 @@ describe("demoreel MCP server", () => {
 			// In its own process: vitest loads modules in another way.
 			const url = (file: string) => JSON.stringify(pathToFileURL(file).href);
 			const script = `import fs from "node:fs"; import { loadScenario } from ${url(path.join(import.meta.dirname, "../src/load.ts"))};
+				Date.now = () => 1; // edits within a millisecond
 				const load = async () => console.log((await loadScenario(${JSON.stringify(path.join(tmp, "demo.mjs"))})).name);
 				await load();
 				fs.writeFileSync(new URL(${url(path.join(tmp, "name.mjs"))}), 'export const name = "new";');

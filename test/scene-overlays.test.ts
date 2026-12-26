@@ -242,6 +242,116 @@ describe.skipIf(!hasChromium)("Scene overlays, redaction, highlight tracking and
 	}, 30_000);
 
 	it.skipIf(!hasFfmpeg)(
+		"redacted text cannot be read in the recording: streamed pages, inline filters",
+		async () => {
+			const key = (style: string) =>
+				`<body style="margin:0;background:#fff"><span id=api-key style="font:bold 40px/60px monospace;${style}">sk-SECRET-1234</span>`;
+			const inline: Record<string, string> = {
+				"/plain": "",
+				"/none": "filter:none",
+				"/important": "filter:none !important",
+				"/variable": "--f:none;filter:var(--f)",
+				"/own": "filter:brightness(0.9)",
+			};
+			const srv = http.createServer((q, r) => {
+				if (q.url === "/slow.js") return setTimeout(() => r.end(""), 500);
+				r.writeHead(200, { "content-type": "text/html" });
+				if (q.url === "/start") return r.end(`<!doctype html>${key("color:#fff")}`);
+				if (q.url === "/shadow")
+					return r.end(
+						`<!doctype html><x-key></x-key><script>document.querySelector("x-key").attachShadow({mode:"open"}).innerHTML=${JSON.stringify(key(inline["/none"]))}</script>`,
+					);
+				if (q.url !== "/stream" && q.url !== "/stream-important") return r.end(`<!doctype html>${key(inline[q.url!])}`);
+				// The doctype alone first, and a page that is drawn long before it is complete.
+				r.write("<!doctype html>");
+				const style = q.url === "/stream" ? "" : inline["/important"];
+				setTimeout(() => r.end(`<html>${key(style)}<script src=/slow.js></script>`), 200);
+			});
+			await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+			const base = `http://127.0.0.1:${(srv.address() as { port: number }).port}`;
+			const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "demoreel-readable-"));
+			/** The darkest pixel of the text's place in each frame between two times: black letters are readable, a blur is grey. */
+			const record = async (redact: string[] | undefined, run: (s: Scene, span: Span) => Promise<unknown>) => {
+				const spans: [string, number, number][] = [];
+				const rec = await recordScenario(
+					{
+						name: "readable",
+						viewport: { width: 640, height: 360 },
+						redact,
+						cursor: { show: false },
+						run: async (s) =>
+							void (await run(s, async (name, fn) => {
+								const from = s.now();
+								await fn();
+								spans.push([name, from, s.now()]);
+							})),
+					},
+					{ outDir: tmp },
+				);
+				const { stdout } = spawnSync(
+					"ffmpeg",
+					["-v", "error", "-i", rec.result.videoPath, "-vf", "crop=320:60:0:0,format=gray", "-f", "rawvideo", "-"],
+					{ maxBuffer: 1 << 30 },
+				);
+				const size = 320 * 60;
+				const darkest = Array.from({ length: stdout.length / size }, (_, i) =>
+					stdout.subarray(i * size, (i + 1) * size).reduce((a, b) => Math.min(a, b)),
+				);
+				return Object.fromEntries(
+					spans.map(([name, a, b]) => [
+						name,
+						Math.min(...darkest.slice(Math.ceil((a * 30) / 1000), Math.floor((b * 30) / 1000))),
+					]),
+				);
+			};
+			type Span = (name: string, fn: () => Promise<unknown>) => Promise<void>;
+			try {
+				const found: Record<string, number> = {};
+				for (const type of ["blur", "mosaic"] as const) {
+					const of = await record(undefined, async (s, span) => {
+						await s.goto(`${base}/plain`);
+						await s.pause(200);
+						await span("control", () => s.pause(200));
+						for (const page of ["/shadow", ...Object.keys(inline)]) {
+							await s.goto(base + page);
+							// By text: no rule, only the element's own style.
+							await s.redact({ text: "sk-SECRET-1234" }, { type });
+							await s.pause(200);
+							await span(page, () => s.pause(200));
+						}
+						await s.goto(`${base}/start`);
+						await s.redact("#api-key", { type });
+						await s.pause(200);
+						for (const page of ["/stream", "/stream-important"])
+							await span(`next ${page}`, async () => {
+								await s.goto(base + page);
+								await s.pause(200);
+							});
+					});
+					expect(of.control, "readable without a redaction").toBeLessThan(40);
+					delete of.control;
+					for (const [name, v] of Object.entries(of)) found[`${type} ${name}`] = v;
+				}
+				const always = await record(["#api-key"], async (s, span) => {
+					await s.goto(`${base}/start`);
+					for (const page of ["/stream", "/stream-important"])
+						await span(page, async () => {
+							await s.goto(base + page);
+							await s.pause(200);
+						});
+				});
+				for (const [name, v] of Object.entries(always)) found[`scenario.redact ${name}`] = v;
+				expect(Object.entries(found).filter(([, v]) => v < 80)).toEqual([]);
+			} finally {
+				srv.closeAllConnections();
+				srv.close();
+				fs.rmSync(tmp, { recursive: true, force: true });
+			}
+		},
+		90_000,
+	);
+
+	it.skipIf(!hasFfmpeg)(
 		"an arrow stays in the picture at the edge of the window, at the place marks.json says",
 		async () => {
 			const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "demoreel-arrow-edge-"));

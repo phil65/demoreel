@@ -377,7 +377,9 @@ function hideElement(
 		(name) => [name, h.style.getPropertyValue(name), h.style.getPropertyPriority(name)] as const,
 	);
 	h.setAttribute("data-demoreel-blur", "");
-	h.style.setProperty("filter", `${before[0]![1]} ${o.filterCss}`.trim(), "important");
+	// On top of the element's own filter, as computed: with `none`, `inherit` or a variable the list would be invalid.
+	const own = before[0]![1] ? getComputedStyle(h).filter : "none";
+	h.style.setProperty("filter", own === "none" ? o.filterCss : `${own} ${o.filterCss}`, "important");
 	h.style.setProperty("user-select", "none", "important");
 	if (o.restoreAfterMs !== null) {
 		setTimeout(() => {
@@ -419,15 +421,33 @@ export function addRedactRule(o: {
 	if (!document.getElementById(o.id)) {
 		// As soon as there is an <html>, before anything of the page is drawn.
 		new MutationObserver((_, observer) => {
+			if (!document.documentElement) return; // only the doctype or a comment so far
 			add();
 			observer.disconnect();
 		}).observe(document, { childList: true });
 	}
 	document.addEventListener("DOMContentLoaded", add, { once: true });
+	// An inline `filter: none !important` beats every rule: replace it.
+	const rule = sheet.cssRules[0] as CSSStyleRule | undefined;
+	const replaced = new Map<HTMLElement, string>();
+	const force = () => {
+		if (!rule) return;
+		for (const el of document.querySelectorAll<HTMLElement>(rule.selectorText)) {
+			const inline = el.style.getPropertyValue("filter");
+			if (el.style.getPropertyPriority("filter") !== "important" || inline.includes(rule.style.filter)) continue;
+			replaced.set(el, inline);
+			el.style.setProperty("filter", rule.style.filter, "important");
+		}
+	};
+	force();
+	const inlineStyles = new MutationObserver(force);
+	inlineStyles.observe(document, { subtree: true, childList: true, attributes: true });
 	if (left !== null) {
 		setTimeout(() => {
 			document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== sheet);
 			document.getElementById(o.id)?.remove();
+			inlineStyles.disconnect();
+			for (const [el, inline] of replaced) el.style.setProperty("filter", inline, "important");
 		}, left);
 	}
 }
@@ -783,7 +803,8 @@ export class Scene {
 					const ok = hit === el || (hit !== null && (el.contains(hit) || control?.contains(hit))) || isLabelForEl(hit);
 					// Not a dialog or side bar: those also cover the middle of the window.
 					let bar = hit;
-					while (bar && !/(sticky|fixed)/.test(getComputedStyle(bar).position)) bar = bar.parentElement;
+					while (bar && !/(sticky|fixed)/.test(getComputedStyle(bar).position))
+						bar = bar.assignedSlot ?? bar.parentElement ?? (bar.getRootNode() as ShadowRoot).host ?? null;
 					const middle = window.innerHeight * 0.45;
 					const b = bar?.getBoundingClientRect();
 					return {

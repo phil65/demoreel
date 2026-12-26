@@ -481,9 +481,10 @@ export function planStage(spec: StageSpec, loaded: Record<string, LoadedScreen>,
 		const showCursor = s.cursor ?? ((style?.show ?? true) && frames[id] !== "phone");
 		const viewport = tl?.viewport ?? { width: l.width, height: l.height };
 		const layout = stageLayout(viewport, { padding: 0, aspectRatio: "native" });
-		const flat = stageLayout(viewport, { ...DEFAULT_LOOK, ...tl?.options?.look });
+		// A scenario made for the stage gives its rectangles in percent of the recording, others in percent of the flat picture.
+		const flat = tl?.options?.stage ? null : stageLayout(viewport, { ...DEFAULT_LOOK, ...tl?.options?.look });
 		const blurs = (tl?.blurs ?? []).flatMap((b) => {
-			if (!b.rect || b.mode === "dom") return [b];
+			if (!flat || !b.rect || b.mode === "dom") return [b];
 			if (tl!.zoomRegions.some((z) => z.startMs <= b.startMs && b.startMs <= z.endMs)) {
 				warnings.push(
 					`"${id}": the blur at ${(b.startMs / 1000).toFixed(1)}s is a rectangle placed during a zoom, a stage may show ` +
@@ -494,9 +495,11 @@ export function planStage(spec: StageSpec, loaded: Record<string, LoadedScreen>,
 			const cut = clipUnit({ x: r.x / 100, y: r.y / 100, w: r.width / 100, h: r.height / 100 });
 			return cut ? [{ ...b, rect: { x: cut.x * 100, y: cut.y * 100, width: cut.w * 100, height: cut.h * 100 } }] : [];
 		});
-		const images = (tl?.images ?? []).map((img) => ({ ...img, ...moveInside(rectOnRecording(img, flat)) }));
+		const images = (tl?.images ?? []).map((img) =>
+			flat ? { ...img, ...moveInside(rectOnRecording(img, flat)) } : img,
+		);
 		const arrows = (tl?.arrows ?? []).map((a) =>
-			a.rect ? { ...a, rect: moveInside(rectOnRecording(a.rect, flat)) } : a,
+			flat && a.rect ? { ...a, rect: moveInside(rectOnRecording(a.rect, flat)) } : a,
 		);
 		const annotations = [
 			...blurAnnotations(blurs, { viewport, layout, durationMs: l.durationMs }),

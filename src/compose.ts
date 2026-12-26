@@ -47,6 +47,8 @@ export interface Timeline {
 		cursor?: CursorStyle;
 		voice?: Omit<VoiceConfig, "apiKey">;
 		music?: Omit<MusicConfig, "apiKey">;
+		/** The scenario has a `stage`: its rectangles in percent are percent of the recording there. */
+		stage?: true;
 	};
 	actions: ActionRecord[];
 	zoomRegions: ZoomRegion[];
@@ -88,6 +90,7 @@ export interface ComposeInput {
 	cursor?: CursorStyle;
 	voice?: VoiceConfig;
 	music?: MusicInput;
+	stage?: boolean;
 }
 
 export interface ComposeResult {
@@ -254,6 +257,7 @@ export function compose(
 			...(input.cursor ? { cursor: input.cursor } : {}),
 			...(safeVoice ? { voice: safeVoice } : {}),
 			...(safeMusic ? { music: safeMusic } : {}),
+			...(input.stage ? { stage: true as const } : {}),
 		},
 		actions: input.actions.map(roundAction),
 		zoomRegions,
@@ -378,6 +382,7 @@ export function rezoom(
 			cursor,
 			voice: tl.options?.voice,
 			music: tl.options?.music,
+			stage: tl.options?.stage,
 		},
 		{ keepProjectFrom: projectPath, lookOverrides: overrides.look },
 	);

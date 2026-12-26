@@ -44,6 +44,9 @@ export function loadScenario(file: string): Promise<Scenario> {
 
 const LOAD_ID = "demoreel-load";
 let hooked = false;
+let loads = 0;
+
+const isPackaged = (url: string) => url.includes("/node_modules/");
 
 /** Passes the load id on to the files a scenario imports, so they are reloaded with it. Packages are not. */
 function reloadLocalImports() {
@@ -55,6 +58,8 @@ function reloadLocalImports() {
 			const found = nextResolve(specifier, context);
 			const id = context.parentURL?.includes(LOAD_ID) && new URL(context.parentURL).searchParams.get(LOAD_ID);
 			if (!id || !/^(\.{0,2}\/|#|file:)/.test(specifier) || !found.url.startsWith("file:")) return found;
+			// `#name` may stand for a package, too.
+			if (isPackaged(found.url) && !isPackaged(context.parentURL!)) return found;
 			const url = new URL(found.url);
 			url.searchParams.set(LOAD_ID, id);
 			return { ...found, url: url.href };
@@ -68,7 +73,7 @@ export async function loadModule<T>(file: string, pick: (mod: Record<string, unk
 	// Cache-bust ESM import so long-running processes (e.g. `demoreel mcp`) reload edited scenarios.
 	reloadLocalImports();
 	const mtime = fs.existsSync(abs) ? Math.trunc(fs.statSync(abs).mtimeMs) : 0;
-	const url = `${pathToFileURL(abs).href}?${LOAD_ID}=${mtime}-${Date.now()}`;
+	const url = `${pathToFileURL(abs).href}?${LOAD_ID}=${mtime}-${++loads}`;
 	const versions = process.versions as Record<string, string | undefined>;
 	const native = !isTs(abs) || Boolean(versions.bun) || Boolean(versions.deno);
 	let firstError: unknown;

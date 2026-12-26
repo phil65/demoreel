@@ -373,6 +373,14 @@ describe.skipIf(!hasChromium)("Scene targeting, scrolling, iframes, actionabilit
 		const header = bar("position:sticky;top:0") + content;
 		const pages: Record<string, [string, number]> = {
 			"sticky header": [header, 1050],
+			"header in a web component": [
+				`<x-bar style="display:block;position:sticky;top:0;z-index:1"></x-bar><script>document.querySelector("x-bar").attachShadow({mode:"open"}).innerHTML='${bar("")}'</script>${content}`,
+				1050,
+			],
+			"bar around slotted text": [
+				`<x-bar style="display:contents"><b style="display:block;height:80px">bar</b></x-bar><script>document.querySelector("x-bar").attachShadow({mode:"open"}).innerHTML='${bar("position:sticky;top:0").replace("bar<", "<slot></slot><")}'</script>${content}`,
+				1050,
+			],
 			"header in a container": [`<main style="height:360px;overflow:auto">${header}</main>`, 1050],
 			"fixed footer": [content + bar("position:fixed;bottom:0"), 700],
 			dialog: [

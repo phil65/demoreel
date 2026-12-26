@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { rezoom } from "../src/compose.ts";
 import { launchChromium } from "../src/env.ts";
 import { dryRunScenario, recordScenario } from "../src/record.ts";
 import type { Scene } from "../src/scene.ts";
@@ -76,5 +77,23 @@ describe.skipIf(!hasChromium || !hasFfmpeg)("recordScenario", () => {
 			expect(action.endMs - action.startMs, kind).toBeCloseTo(1800);
 			expect(result.durationMs, kind).toBeGreaterThan(action.endMs);
 		}
+		const fast = await record("fast", button, async (scene) => {
+			scene.pacing.speed = 3;
+			await scene.arrow("#b", { duration: 9000 });
+		});
+		const arrow = fast.result.actions.find((a) => a.kind === "arrow")!;
+		expect(arrow.endMs - arrow.startMs).toBeCloseTo(3000);
+		expect(fast.result.durationMs).toBeGreaterThan(arrow.endMs);
+		expect(fast.result.durationMs).toBeLessThan(arrow.endMs + 1500);
 	}, 60_000);
+
+	it("notes in timeline.json that the scenario has a stage, also after a rezoom", async () => {
+		const outDir = path.join(tmp, "staged");
+		const { timeline } = await recordScenario(
+			{ name: "staged", viewport: { width: 320, height: 180 }, stage: true, run: (scene) => scene.goto(html("")) },
+			{ outDir },
+		);
+		expect(timeline.options.stage).toBe(true);
+		expect(rezoom(outDir).timeline.options.stage).toBe(true);
+	});
 });

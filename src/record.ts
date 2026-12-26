@@ -260,7 +260,8 @@ export async function recordScenario(input: Scenario, opts: RecordOptions = {}):
 		const overlays = scene.actions.filter((a) => ["highlight", "arrow", "image", "zoom"].includes(a.kind));
 		const lastCaptionEnd = Math.max(0, ...scene.captions.map((c) => c.endMs), ...overlays.map((a) => a.endMs));
 		const lastVoiceEnd = Math.max(0, ...scene.voiceCues.map((c) => c.endMs));
-		await scene.pause(Math.max(900, Math.max(lastCaptionEnd, lastVoiceEnd) - scene.now() + 300));
+		const restMs = Math.max(lastCaptionEnd, lastVoiceEnd) - scene.now() + 300;
+		await scene.pause(Math.max(900, restMs * scene.pacing.speed)); // pause() divides by the speed
 		timings.scenarioMs = Date.now() - tRun;
 	} catch (e) {
 		await session.close();
@@ -307,6 +308,7 @@ export async function recordScenario(input: Scenario, opts: RecordOptions = {}):
 		cursor: session.scenario.cursor,
 		voice: session.scenario.voice,
 		music: session.scenario.music,
+		stage: Boolean(session.scenario.stage),
 	});
 	const result: RecordingResult = {
 		videoPath,
