@@ -163,7 +163,8 @@ Good to know:
 
 - Captions, keycaps and the watermark stay flat and sharp on top; cursor, arrows, blurs and images
   stick to the screen. Voiceover, music and `trimIdle` work as usual. `look`'s wallpaper, padding
-  and crop belong to the flat video and are not used.
+  and crop belong to the flat video and are not used. Blurs, arrows and images given in percent keep
+  their place on the recording.
 - `marks.json` holds positions as seen by the 3D camera, so contact sheets and framesheet checks
   keep working. The run prints a warning if a click happens outside the picture.
 - The camera gets close to the screen: record larger than the output for crisp text, e.g.
@@ -186,7 +187,7 @@ Good to know:
 | `type(target, text, { clear, zoom, secret })` | click into a field and type with human-ish timing; passwords and one-time codes (and any text with `secret: true`) are not written to `timeline.json` |
 | `hover(target, { dwell, zoom })` | move there and rest (no zoom unless asked) |
 | `moveTo(target \| {x, y})` | move the cursor, nothing else |
-| `scroll(target \| { by: px })` | smooth scroll (the page's or the target's scroll container) |
+| `scroll(target \| { by: px })` | smooth scroll (the page or the target's scroll container; `by` also in a page whose content scrolls in a container) |
 | `press(key, { show, duration })` | keyboard shortcut (Playwright syntax); optional keycap HUD pill |
 | `pause(ms)` | wait |
 | `caption(text, { duration, wait, animation })` | caption overlay (an OpenScreen text annotation, sharp at any zoom; optional `fade` / `rise` / `pop` / `typewriter` animation) |

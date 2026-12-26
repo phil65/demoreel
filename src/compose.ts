@@ -191,7 +191,14 @@ export function compose(
 				if (editorKey) editor[editorKey] = project.editor[editorKey];
 			}
 		}
-		project = { ...prev, editor };
+		// The recording of this directory, which may be a copy or have been moved.
+		const { videoPath, media } = project;
+		project = {
+			...prev,
+			videoPath,
+			media: { ...media, ...prev.media, screenVideoPath: media.screenVideoPath },
+			editor,
+		};
 	}
 	fs.writeFileSync(projectPath, JSON.stringify(project, null, 2));
 	const cursorPath = `${input.videoPath}.cursor.json`;

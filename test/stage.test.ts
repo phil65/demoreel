@@ -3,6 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Timeline } from "../src/compose.ts";
+import { boxToStage, stageLayout } from "../src/layout.ts";
+import { DEFAULT_LOOK, type LookOptions } from "../src/project.ts";
 import { type LoadedScreen, loadStage, planStage } from "../src/stage.ts";
 import {
 	cameraPath,
@@ -315,5 +317,46 @@ describe("planStage", () => {
 		const image: LoadedScreen = { kind: "image", file: "/a.png", width: 1600, height: 1000, durationMs: 0 };
 		expect(planStage({ screens: { a: { source: "a.png" } } }, { a: image }).durationMs).toBe(6600);
 		expect(planStage({ screens: { a: { source: "a.png" } }, durationMs: 2000 }, { a: image }).durationMs).toBe(2000);
+	});
+	it("keeps rectangles in percent at their place on the recording", () => {
+		const size = { width: 1920, height: 1080 };
+		const secret = { x: 960, y: 540, width: 480, height: 108 }; // 50 %, 50 %, 25 %, 10 % of the recording
+		const place = (look: Partial<LookOptions>, extra: Partial<Timeline> = {}, box = secret) => {
+			const r = boxToStage(stageLayout(size, { ...DEFAULT_LOOK, ...look }), size, box);
+			const rect = { x: r.x * 100, y: r.y * 100, width: r.w * 100, height: r.h * 100 };
+			const at = { startMs: 1000, endMs: 2000 };
+			const screen = recording([], {
+				blurs: [{ ...at, rect, mode: "overlay" }],
+				arrows: [{ ...at, rect, mode: "overlay", direction: "right" }],
+				images: [{ ...at, ...rect, src: "data:image/png;base64,AA==" }],
+				options: { look } as Timeline["options"],
+				...extra,
+			});
+			const { plan, warnings } = planStage({ screens: { a: { source: "a" } } }, { a: screen });
+			const places = (plan.screens[0].annotations as Record<string, Record<string, number>>[]).map(
+				({ position, size }) => [position.x, position.y, size.width, size.height].map(Math.round),
+			);
+			return { places, warnings };
+		};
+		const looks: Partial<LookOptions>[] = [
+			{},
+			{ padding: 0 },
+			{ aspectRatio: "9:16" },
+			{ crop: { x: 0.4, y: 0.2, width: 0.5, height: 0.6 }, padding: 20 },
+		];
+		for (const look of looks) {
+			const { places } = place(look);
+			expect(places, JSON.stringify(look)).toEqual(Array.from({ length: 3 }, () => [50, 50, 25, 10]));
+		}
+		// Over the edge: a blur is cut, the others move onto the screen.
+		const edge = place({}, {}, { ...secret, x: 1824 });
+		expect(edge.places).toEqual([
+			[95, 50, 5, 10],
+			[75, 50, 25, 10],
+			[75, 50, 25, 10],
+		]);
+		expect(edge.warnings).toEqual([]);
+		const zoom = { id: "z", startMs: 500, endMs: 3000, depth: 3 as const, focus: { cx: 0.5, cy: 0.5 } };
+		expect(place({}, { zoomRegions: [zoom] }).warnings).toEqual([expect.stringContaining("during a zoom")]);
 	});
 });

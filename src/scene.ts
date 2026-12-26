@@ -307,6 +307,9 @@ export interface SayOptions extends SayDeliveryOptions {
 	label?: string;
 }
 
+/** The target is below a sticky or fixed bar of the page: scrolling it to the middle helps. */
+class BelowBarError extends Error {}
+
 /** How long a disabled or covered target may take to become usable. */
 const ACTIONABLE_TIMEOUT_MS = 3000;
 
@@ -324,6 +327,8 @@ export interface VoiceCueHandle {
 
 interface Inspected {
 	box: Box;
+	/** The part to aim at: the largest visible piece of a wrapped or cut-off element (default: the box). */
+	aim?: Box;
 	kind: CursorKind;
 	/** Whether all of the element can be seen (not cut off by a scroller, a frame or the window). */
 	inView?: boolean;
@@ -343,6 +348,89 @@ export function applyZoomAnchor(zoom: boolean | ZoomHint, anchor: { value: strin
 }
 
 type CursorKind = NonNullable<CursorSample["cursorType"]>;
+
+/** An SVG filter that draws `blockSize` px blocks: the content is blurred first, so no detail of it is left. */
+function mosaicFilter(id: string, blockSize: number): string {
+	const half = Math.max(2, Math.floor(blockSize / 2));
+	const dot = Math.max(1, Math.floor(half / 2));
+	return `<filter id="${id}" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="${Math.max(2, Math.round(blockSize / 4))}" result="blurred"/><feFlood x="${dot}" y="${dot}" width="2" height="2"/><feComposite width="${blockSize}" height="${blockSize}"/><feTile result="grid"/><feComposite in="blurred" in2="grid" operator="in"/><feMorphology operator="dilate" radius="${half}"/></filter>`;
+}
+
+/**
+ * Runs in the page: hides one element with inline styles. Set by script, they also work with a strict
+ * Content-Security-Policy, in a shadow root and against `!important` rules of the page.
+ */
+function hideElement(
+	el: Element,
+	o: { filterCss: string; filterId: string; filterSvg: string | null; restoreAfterMs: number | null },
+): { inDocument: boolean } {
+	const h = el as HTMLElement;
+	const root = el.getRootNode() as Document | ShadowRoot;
+	if (o.filterSvg && !root.getElementById(o.filterId)) {
+		const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+		svg.style.cssText = "position:fixed;width:0;height:0;pointer-events:none;overflow:hidden";
+		svg.innerHTML = o.filterSvg;
+		// url(#id) is looked up in the element's own tree.
+		(root === document ? (document.body ?? document.documentElement) : root).appendChild(svg);
+	}
+	const before = (["filter", "user-select"] as const).map(
+		(name) => [name, h.style.getPropertyValue(name), h.style.getPropertyPriority(name)] as const,
+	);
+	h.setAttribute("data-demoreel-blur", "");
+	h.style.setProperty("filter", `${before[0]![1]} ${o.filterCss}`.trim(), "important");
+	h.style.setProperty("user-select", "none", "important");
+	if (o.restoreAfterMs !== null) {
+		setTimeout(() => {
+			for (const [name, value, priority] of before) h.style.setProperty(name, value, priority);
+			h.removeAttribute("data-demoreel-blur");
+		}, o.restoreAfterMs);
+	}
+	return { inDocument: root === document };
+}
+
+/**
+ * Runs in the page, on later pages before their first script: a rule for redacted selectors. Twice, because a
+ * Content-Security-Policy without `'unsafe-inline'` refuses `<style>` elements, and a page may replace the adopted sheets.
+ */
+export function addRedactRule(o: {
+	id: string;
+	css: string;
+	filterSvg?: string | null;
+	expiresAt?: number | null;
+}): void {
+	const left = o.expiresAt == null ? null : o.expiresAt - Date.now();
+	if (left !== null && left <= 0) return;
+	const sheet = new CSSStyleSheet();
+	sheet.replaceSync(o.css);
+	document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+	const add = () => {
+		if (!document.documentElement || document.getElementById(o.id)) return;
+		const style = document.createElement("style");
+		style.id = o.id;
+		style.textContent = o.css;
+		(document.head ?? document.documentElement).appendChild(style);
+		if (!o.filterSvg) return;
+		const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+		svg.style.cssText = "position:fixed;width:0;height:0;pointer-events:none;overflow:hidden";
+		svg.innerHTML = o.filterSvg;
+		(document.body ?? document.documentElement).appendChild(svg);
+	};
+	add();
+	if (!document.getElementById(o.id)) {
+		// As soon as there is an <html>, before anything of the page is drawn.
+		new MutationObserver((_, observer) => {
+			add();
+			observer.disconnect();
+		}).observe(document, { childList: true });
+	}
+	document.addEventListener("DOMContentLoaded", add, { once: true });
+	if (left !== null) {
+		setTimeout(() => {
+			document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== sheet);
+			document.getElementById(o.id)?.remove();
+		}, left);
+	}
+}
 
 /** Runs in the page: whether typing into `el`, or into the field that a click on it focused, enters a password or code. */
 function isSecretField(el: Element): boolean {
@@ -458,7 +546,7 @@ export class Scene {
 		return resolveTarget(this.page, target);
 	}
 
-	private async inspect(loc: Locator, target?: Target): Promise<Inspected> {
+	private async inspect(loc: Locator, target?: Target): Promise<Inspected & { aim: Box }> {
 		try {
 			await loc.waitFor({ state: "visible", timeout: 10_000 });
 		} catch (e) {
@@ -485,18 +573,32 @@ export class Scene {
 				tag === "select" ||
 				tag === "label";
 			// The browser's own answer: knows scrollers, frames, fixed elements and overflow that belongs to the viewport.
-			const inView = await new Promise<boolean>((resolve) => {
+			const { boundingClientRect: b, intersectionRect: v } = await new Promise<IntersectionObserverEntry>((resolve) => {
 				const io = new IntersectionObserver(([entry]) => {
 					io.disconnect();
-					const { boundingClientRect: b, intersectionRect: v } = entry!;
-					resolve(
-						v.width > 0 && v.height > 0 && Math.abs(v.width - b.width) <= 1 && Math.abs(v.height - b.height) <= 1,
-					);
+					resolve(entry!);
 				});
 				io.observe(el);
 			});
+			const inView =
+				v.width > 0 && v.height > 0 && Math.abs(v.width - b.width) <= 1 && Math.abs(v.height - b.height) <= 1;
+			// The centre of the box can be outside of the element: a link over two lines has one rect per line, and an
+			// ellipsis cuts off the rest of a long name.
+			const pieces = [...el.getClientRects()].map((c) => {
+				const x = Math.max(c.left, v.left);
+				const y = Math.max(c.top, v.top);
+				return {
+					x,
+					y,
+					width: Math.max(0, Math.min(c.right, v.right) - x),
+					height: Math.max(0, Math.min(c.bottom, v.bottom) - y),
+				};
+			});
+			const area = (c: { width: number; height: number }) => c.width * c.height;
+			const aim = pieces.reduce((best, c) => (area(c) > area(best) ? c : best), { x: 0, y: 0, width: 0, height: 0 });
 			return {
 				box: { x: r.x, y: r.y, width: r.width, height: r.height },
+				...(area(aim) > 0 ? { aim } : {}),
 				inView,
 				kind:
 					cursor === "pointer" || (cursor === "auto" && clickable)
@@ -514,8 +616,7 @@ export class Scene {
 			};
 		}, ZOOM_ATTRIBUTE)) as Inspected;
 
-		let box = info.box;
-		let anchor = info.anchor;
+		let { box, aim, anchor } = info;
 		let inView = info.inView ?? true;
 		if (typeof loc.elementHandle === "function") {
 			const handle = await loc.elementHandle();
@@ -539,23 +640,15 @@ export class Scene {
 							const ch = Math.max(0, e.clientHeight - padT - padB) * sh;
 							return { sw, sh, x, y, cw, ch };
 						});
-						box = {
-							x: o.x + box.x * o.sw,
-							y: o.y + box.y * o.sh,
-							width: box.width * o.sw,
-							height: box.height * o.sh,
-						};
-						if (anchor) {
-							anchor = {
-								...anchor,
-								box: {
-									x: o.x + anchor.box.x * o.sw,
-									y: o.y + anchor.box.y * o.sh,
-									width: anchor.box.width * o.sw,
-									height: anchor.box.height * o.sh,
-								},
-							};
-						}
+						const outer = (b: Box): Box => ({
+							x: o.x + b.x * o.sw,
+							y: o.y + b.y * o.sh,
+							width: b.width * o.sw,
+							height: b.height * o.sh,
+						});
+						box = outer(box);
+						if (aim) aim = outer(aim);
+						if (anchor) anchor = { ...anchor, box: outer(anchor.box) };
 						if (
 							box.x < o.x - 1 ||
 							box.x + box.width > o.x + o.cw + 1 ||
@@ -572,7 +665,7 @@ export class Scene {
 				await handle?.dispose().catch(() => {});
 			}
 		}
-		return { ...info, box, anchor, inView };
+		return { ...info, box, aim: aim ?? box, anchor, inView };
 	}
 
 	private inViewport(box: Box) {
@@ -688,12 +781,21 @@ export class Scene {
 					// An icon or text without pointer events of its own: the button or link around it takes the click.
 					const control = el.closest("button, a, summary, label, [role=button], [role=link]");
 					const ok = hit === el || (hit !== null && (el.contains(hit) || control?.contains(hit))) || isLabelForEl(hit);
-					return { ok, cover: ok ? null : describe(hit) };
+					// Not a dialog or side bar: those also cover the middle of the window.
+					let bar = hit;
+					while (bar && !/(sticky|fixed)/.test(getComputedStyle(bar).position)) bar = bar.parentElement;
+					const middle = window.innerHeight * 0.45;
+					const b = bar?.getBoundingClientRect();
+					return {
+						ok,
+						cover: ok ? null : describe(hit),
+						belowBar: Boolean(b && (b.top > middle || b.bottom < middle)),
+					};
 				},
 				{ x: px, y: py },
 			);
 			if (!check.ok) {
-				throw new Error(
+				throw new (check.belowBar ? BelowBarError : Error)(
 					`target ${describeTarget(target)} is covered by ${check.cover} at (${Math.round(point.x)}, ${Math.round(point.y)})`,
 				);
 			}
@@ -709,21 +811,21 @@ export class Scene {
 	 */
 	private async approachTarget(target: Target, opts: { requireEnabled?: boolean; checkHit?: boolean } = {}) {
 		let info = await this.prepare(target);
-		const startMs = this.now();
+		let startMs = this.now();
 		let arriveMs = startMs;
 		for (let attempt = 0; attempt < 3; attempt++) {
-			const pt = this.aimPoint(info.box);
-			await this.travel(pt, info.box, info.kind);
+			const pt = this.aimPoint(info.aim);
+			await this.travel(pt, info.aim, info.kind);
 			arriveMs = this.now();
 			await sleep(this.ms(this.pacing.aimDwell));
 			if (typeof info.loc.elementHandle !== "function") break;
 			const fresh = await this.inspect(info.loc, target);
 			// A small move below the cursor (a hover effect) is fine: aim again only when the cursor misses.
 			const shifted =
-				this.cursor.x < fresh.box.x + 1 ||
-				this.cursor.x > fresh.box.x + fresh.box.width - 1 ||
-				this.cursor.y < fresh.box.y + 1 ||
-				this.cursor.y > fresh.box.y + fresh.box.height - 1;
+				this.cursor.x < fresh.aim.x + 1 ||
+				this.cursor.x > fresh.aim.x + fresh.aim.width - 1 ||
+				this.cursor.y < fresh.aim.y + 1 ||
+				this.cursor.y > fresh.aim.y + fresh.aim.height - 1;
 			if (!shifted) {
 				info = { loc: info.loc, ...fresh };
 				break;
@@ -734,6 +836,7 @@ export class Scene {
 				info = { loc: info.loc, ...(await this.inspect(info.loc, target)) };
 			}
 		}
+		let uncovered = false;
 		// Like Playwright, give a button time to become enabled and a spinner or toast time to go away.
 		for (const deadline = Date.now() + ACTIONABLE_TIMEOUT_MS; ; await sleep(100)) {
 			try {
@@ -741,6 +844,13 @@ export class Scene {
 				break;
 			} catch (e) {
 				if (Date.now() >= deadline) throw e;
+				if (!(e instanceof BelowBarError) || uncovered) continue;
+				uncovered = true;
+				await this.scrollTo(info.loc, undefined, "uncover");
+				info = { loc: info.loc, ...(await this.inspect(info.loc, target)) };
+				startMs = this.now();
+				await this.travel(this.aimPoint(info.aim), info.aim, info.kind);
+				arriveMs = this.now();
 			}
 		}
 		return { ...info, startMs, arriveMs };
@@ -871,8 +981,9 @@ export class Scene {
 		let navAtMs: number | null = null;
 		// Only a new document counts: pushState and #anchors keep the page and must not end the zoom.
 		let newDocument = opts.navigates === true;
+		let requested = false;
 		const onRequest = (request: Request) => {
-			if (request.isNavigationRequest() && request.frame() === this.page.mainFrame()) newDocument = true;
+			if (request.isNavigationRequest() && request.frame() === this.page.mainFrame()) requested = newDocument = true;
 		};
 		const onNav = (frame: Frame) => {
 			if (frame === this.page.mainFrame() && newDocument && navAtMs === null) {
@@ -885,7 +996,14 @@ export class Scene {
 			this.page.on("framenavigated", onNav);
 		}
 		try {
-			const nav = opts.navigates ? this.page.waitForURL((u) => u.toString() !== urlBefore, { timeout: 15000 }) : null;
+			// The new page may have the same address: a form that posts to itself, a reload link.
+			const nav = opts.navigates
+				? this.page.waitForEvent("framenavigated", {
+						timeout: 15000,
+						predicate: (f) => f === this.page.mainFrame() && (requested || this.page.url() !== urlBefore),
+					})
+				: null;
+			nav?.catch(() => {}); // reported below, unless the click fails first
 			await this.clickHere();
 			const clickEndMs = this.now();
 			this.record({
@@ -975,6 +1093,7 @@ export class Scene {
 		await sleep(this.ms(this.pacing.beforeAction));
 		let fromPoint: Point;
 		let box: Box | undefined;
+		let aim: Box | undefined;
 		let kind: CursorKind = "arrow";
 		let anchor: Inspected["anchor"];
 		if (isPoint(from)) {
@@ -982,9 +1101,10 @@ export class Scene {
 		} else {
 			const info = await this.prepare(from);
 			box = info.box;
+			aim = info.aim;
 			kind = info.kind;
 			anchor = info.anchor;
-			fromPoint = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+			fromPoint = { x: aim.x + aim.width / 2, y: aim.y + aim.height / 2 };
 		}
 		let toPoint: Point;
 		if (typeof to === "object" && to !== null && "dx" in to && "dy" in to) {
@@ -993,10 +1113,10 @@ export class Scene {
 			toPoint = to;
 		} else {
 			const info = await this.prepare(to);
-			toPoint = this.aimPoint(info.box);
+			toPoint = this.aimPoint(info.aim);
 		}
 		const startMs = this.now();
-		await this.travel(fromPoint, box ?? null, kind);
+		await this.travel(fromPoint, aim ?? null, kind);
 		const arriveMs = this.now();
 		await sleep(this.ms(this.pacing.aimDwell));
 		await this.page.mouse.down();
@@ -1095,9 +1215,9 @@ export class Scene {
 	async hover(target: Target, opts: ActionOptions & { dwell?: number } = {}) {
 		await this.ensureRecording();
 		await sleep(this.ms(this.pacing.beforeAction));
-		const { box, kind, anchor } = await this.prepare(target);
+		const { box, aim, kind, anchor } = await this.prepare(target);
 		const startMs = this.now();
-		await this.travel(this.aimPoint(box), box, kind);
+		await this.travel(this.aimPoint(aim), aim, kind);
 		const arriveMs = this.now();
 		await sleep(this.ms(opts.dwell ?? 900));
 		this.record({
@@ -1119,19 +1239,22 @@ export class Scene {
 		await this.ensureRecording();
 		await sleep(this.ms(this.pacing.beforeAction));
 		if (isScrollDelta(target)) {
-			await this.animateScroll(null, target.by, opts.duration);
+			await this.animateScroll(target.by, opts.duration);
 		} else {
-			await this.scrollTo(this.locate(target), opts.duration, true);
+			await this.scrollTo(this.locate(target), opts.duration, "always");
 		}
 		await sleep(this.ms(350));
 	}
 
-	/** `always`: asked for by the scenario, so also when the target can be seen already. */
-	private async scrollTo(loc: Locator, duration?: number, always = false) {
+	/**
+	 * Scrolls until the target can be seen. `"always"`: asked for by the scenario, so also when it can be seen already;
+	 * `"uncover"`: to the middle of its scrollers, away from a sticky bar.
+	 */
+	private async scrollTo(loc: Locator, duration?: number, mode?: "always" | "uncover") {
 		const startMs = this.now();
 		const scrollTargetInOwnFrame = async (
 			el: Element,
-			opts: { durOverride: number | null; speed: number; fast: boolean; always: boolean },
+			opts: { durOverride: number | null; speed: number; fast: boolean; mode?: "always" | "uncover" },
 		) => {
 			const html = document.documentElement;
 			const docScroller = document.scrollingElement ?? html;
@@ -1162,7 +1285,7 @@ export class Scene {
 				if (isDoc) {
 					const canY = scroller.scrollHeight > scroller.clientHeight + 1;
 					const canX = scroller.scrollWidth > scroller.clientWidth + 1;
-					if (canY && (opts.always || r.top < 0 || r.bottom > window.innerHeight)) {
+					if (canY && (opts.mode || r.top < 0 || r.bottom > window.innerHeight)) {
 						dy = r.top + r.height / 2 - window.innerHeight * 0.45;
 					}
 					if (canX && (r.left < 0 || r.right > window.innerWidth)) {
@@ -1177,7 +1300,7 @@ export class Scene {
 					const cTop = sr.top + scroller.clientTop * sy;
 					const cWidth = scroller.clientWidth * sx;
 					const cHeight = scroller.clientHeight * sy;
-					if (isScrollY(scroller) && (r.top < cTop || r.bottom > cTop + cHeight)) {
+					if (isScrollY(scroller) && (opts.mode === "uncover" || r.top < cTop || r.bottom > cTop + cHeight)) {
 						dy = (r.top + r.height / 2 - (cTop + cHeight * 0.5)) / sy;
 					}
 					if (isScrollX(scroller) && (r.left < cLeft || r.right > cLeft + cWidth)) {
@@ -1222,7 +1345,7 @@ export class Scene {
 			}
 			return moved;
 		};
-		const evalOpts = { durOverride: duration ?? null, speed: this.pacing.speed, fast: this.fast, always };
+		const evalOpts = { durOverride: duration ?? null, speed: this.pacing.speed, fast: this.fast, mode };
 		let moved = await loc.evaluate(scrollTargetInOwnFrame, evalOpts);
 		// If the target lives inside an iframe, also scroll enclosing frame elements into view.
 		if (typeof loc.elementHandle === "function") {
@@ -1241,48 +1364,75 @@ export class Scene {
 			}
 		}
 		// A scroll in the timeline ends the zoom: only when something moved.
-		if (!moved && !always) return;
+		if (!moved && mode !== "always") return;
 		this.cursorBox = null;
 		this.record({ kind: "scroll", startMs, arriveMs: startMs });
 	}
 
-	private async animateScroll(loc: Locator | null, delta: number, duration?: number) {
+	/** Scrolls the page by `delta` px, or what scrolls in its place: pages with a fixed shell scroll in a container. */
+	private async animateScroll(delta: number, duration?: number) {
 		const startMs = this.now();
 		const dur = this.ms(duration ?? Math.min(1600, Math.max(500, 380 + Math.abs(delta) * 0.6)));
-		const fn = async (el: Element | null, args: { delta: number; dur: number }) => {
-			const isScrollable = (n: Element) => {
-				const s = getComputedStyle(n);
-				return /(auto|scroll|overlay)/.test(s.overflowY) && n.scrollHeight > n.clientHeight + 1;
-			};
-			let box: Element | null = el?.parentElement ?? null;
-			while (box && box !== document.body && !isScrollable(box)) box = box.parentElement;
-			const scroller = box && box !== document.body ? box : (document.scrollingElement ?? document.documentElement);
-			const html = document.documentElement;
-			const prevBehavior = html.style.scrollBehavior;
-			html.style.scrollBehavior = "auto";
-			(scroller as HTMLElement).style.scrollBehavior = "auto";
-			const from = scroller.scrollTop;
-			const max = scroller.scrollHeight - scroller.clientHeight;
-			const to = Math.max(0, Math.min(max, from + args.delta));
-			const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
-			if (args.dur <= 0) {
-				scroller.scrollTop = to;
-			} else {
-				await new Promise<void>((resolve) => {
-					const t0 = performance.now();
-					const step = () => {
-						const t = Math.min(1, (performance.now() - t0) / args.dur);
-						scroller.scrollTop = from + (to - from) * ease(t);
-						if (t < 1) requestAnimationFrame(step);
-						else resolve();
+		const moved = await this.page.locator("html").evaluate(
+			async (html, args) => {
+				const range = (n: Element) => n.scrollHeight - n.clientHeight;
+				const scrolls = (n: Element) => /(auto|scroll|overlay)/.test(getComputedStyle(n).overflowY) && range(n) > 1;
+				const canMove = (n: Element) => scrolls(n) && (args.delta > 0 ? n.scrollTop < range(n) - 1 : n.scrollTop > 0);
+				const page = document.scrollingElement ?? html;
+				// The window takes its overflow from <html>, or from <body> if <html> has none.
+				const root = getComputedStyle(html).overflowY === "visible" ? (document.body ?? html) : html;
+				const locked = /(hidden|clip)/.test(getComputedStyle(root).overflowY);
+				let scroller: Element | undefined;
+				if (locked || range(page) <= 1) {
+					// Like a mouse wheel: what scrolls below the cursor. Else the largest one in the window.
+					let el = document.elementFromPoint(args.cursor.x, args.cursor.y);
+					while (el && !canMove(el)) el = el.parentElement ?? (el.getRootNode() as ShadowRoot).host ?? null;
+					const visibleArea = (n: Element) => {
+						const r = n.getBoundingClientRect();
+						const w = Math.min(r.right, window.innerWidth) - Math.max(r.left, 0);
+						const h = Math.min(r.bottom, window.innerHeight) - Math.max(r.top, 0);
+						return Math.max(0, w) * Math.max(0, h);
 					};
-					requestAnimationFrame(step);
+					scroller =
+						el ??
+						[...document.querySelectorAll("body, body *")]
+							.filter((n) => canMove(n) && visibleArea(n) > 0)
+							.sort((a, b) => visibleArea(b) - visibleArea(a))[0];
+				}
+				const box = (scroller ?? page) as HTMLElement;
+				const styles = [html, box].map((n) => (n as HTMLElement).style);
+				const before = styles.map((style) => style.scrollBehavior);
+				for (const style of styles) style.scrollBehavior = "auto";
+				const from = box.scrollTop;
+				const to = Math.max(0, Math.min(range(box), from + args.delta));
+				const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
+				if (args.dur <= 0 || Math.abs(to - from) < 1) {
+					box.scrollTop = to;
+				} else {
+					await new Promise<void>((resolve) => {
+						const t0 = performance.now();
+						const step = () => {
+							const t = Math.min(1, (performance.now() - t0) / args.dur);
+							box.scrollTop = from + (to - from) * ease(t);
+							if (t < 1) requestAnimationFrame(step);
+							else resolve();
+						};
+						requestAnimationFrame(step);
+					});
+				}
+				const end = box.scrollTop;
+				styles.forEach((style, i) => {
+					style.scrollBehavior = before[i]!;
 				});
-			}
-			html.style.scrollBehavior = prevBehavior;
-		};
-		// <html> has no scrollable parent, so it resolves to the document scroller.
-		await (loc ?? this.page.locator("html")).evaluate(fn, { delta, dur });
+				return Math.abs(end - from) >= 1;
+			},
+			{ delta, dur, cursor: this.cursor },
+		);
+		// A scroll in the timeline ends the zoom: only when something moved.
+		if (!moved) {
+			console.error(`warning: scene.scroll({ by: ${delta} }) moved nothing: the page is at its end or can't scroll`);
+			return;
+		}
 		this.cursorBox = null;
 		this.record({ kind: "scroll", startMs, arriveMs: startMs });
 	}
@@ -1299,8 +1449,8 @@ export class Scene {
 			this.record({ kind: "move", startMs, arriveMs: this.now(), label: opts.label });
 			return;
 		}
-		const { box, kind } = await this.prepare(target);
-		await this.travel(this.aimPoint(box), box, kind);
+		const { box, aim, kind } = await this.prepare(target);
+		await this.travel(this.aimPoint(aim), aim, kind);
 		this.record({
 			kind: "move",
 			startMs,
@@ -1559,92 +1709,25 @@ export class Scene {
 								}, candidateCss)
 								.catch(() => false)
 						: false;
-				const ruleId = `demoreel-redact-${++this.redactSeq}`;
 				const filterId = `demoreel-mosaic-${blockSize}`;
 				const filterCss = blurType === "mosaic" ? `url(#${filterId})` : `blur(${blurPx}px)`;
 
-				if (validCssSelector && candidateCss) {
+				const filterSvg = blurType === "mosaic" ? mosaicFilter(filterId, blockSize) : null;
+				const hidden = await loc.evaluate(hideElement, { filterCss, filterId, filterSvg, restoreAfterMs });
+				// The rule covers elements that come later: on a new page, or drawn again by a framework. It doesn't reach
+				// into shadow roots: those redactions end at the navigation, with a warning.
+				if (validCssSelector && candidateCss && hidden?.inDocument) {
 					persistedCss = true;
-					const expiresAt = restoreAfterMs !== null ? Date.now() + restoreAfterMs : null;
-					const payload = {
-						sel: candidateCss,
-						ruleId,
-						filterId,
-						filterCss,
-						isMosaic: blurType === "mosaic",
-						blockSize,
-						expiresAt,
+					const rule = {
+						id: `demoreel-redact-${++this.redactSeq}`,
+						css: `${candidateCss} { filter: ${filterCss} !important; user-select: none !important; }`,
+						filterSvg,
+						expiresAt: restoreAfterMs !== null ? Date.now() + restoreAfterMs : null,
 					};
-					const applyRule = (p: typeof payload) => {
-						if (p.expiresAt !== null && Date.now() >= p.expiresAt) return;
-						const inject = () => {
-							if (p.isMosaic && !document.getElementById(p.filterId)) {
-								const svgNs = "http://www.w3.org/2000/svg";
-								const svg = document.createElementNS(svgNs, "svg");
-								svg.setAttribute("width", "0");
-								svg.setAttribute("height", "0");
-								svg.style.cssText = "position:fixed;width:0;height:0;pointer-events:none;overflow:hidden";
-								const half = Math.max(2, Math.floor(p.blockSize / 2));
-								const preBlur = Math.max(2, Math.round(p.blockSize / 4));
-								svg.innerHTML = `<filter id="${p.filterId}" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="${preBlur}" result="blurred"/><feFlood x="${Math.max(1, Math.floor(half / 2))}" y="${Math.max(1, Math.floor(half / 2))}" width="2" height="2"/><feComposite width="${p.blockSize}" height="${p.blockSize}"/><feTile result="grid"/><feComposite in="blurred" in2="grid" operator="in"/><feMorphology operator="dilate" radius="${half}"/></filter>`;
-								(document.body ?? document.documentElement)?.appendChild(svg);
-							}
-							if (!document.getElementById(p.ruleId)) {
-								const style = document.createElement("style");
-								style.id = p.ruleId;
-								style.textContent = `${p.sel} { filter: ${p.filterCss} !important; user-select: none !important; }`;
-								(document.head ?? document.documentElement)?.appendChild(style);
-							}
-						};
-						inject();
-						if (document.readyState === "loading") {
-							document.addEventListener("DOMContentLoaded", inject, { once: true });
-						}
-						if (p.expiresAt !== null) {
-							const rem = Math.max(0, p.expiresAt - Date.now());
-							setTimeout(() => document.getElementById(p.ruleId)?.remove(), rem);
-						}
-					};
-					await this.page.evaluate(applyRule, payload);
+					await this.page.evaluate(addRedactRule, rule);
 					if (typeof this.page.context === "function") {
-						await this.page.context().addInitScript(applyRule, payload);
+						await this.page.context().addInitScript(addRedactRule, rule);
 					}
-				} else {
-					await loc.evaluate(
-						(el, o) => {
-							const h = el as HTMLElement;
-							if (o.isMosaic && !document.getElementById(o.filterId)) {
-								const svgNs = "http://www.w3.org/2000/svg";
-								const svg = document.createElementNS(svgNs, "svg");
-								svg.setAttribute("width", "0");
-								svg.setAttribute("height", "0");
-								svg.style.cssText = "position:fixed;width:0;height:0;pointer-events:none;overflow:hidden";
-								const half = Math.max(2, Math.floor(o.blockSize / 2));
-								const preBlur = Math.max(2, Math.round(o.blockSize / 4));
-								svg.innerHTML = `<filter id="${o.filterId}" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="${preBlur}" result="blurred"/><feFlood x="${Math.max(1, Math.floor(half / 2))}" y="${Math.max(1, Math.floor(half / 2))}" width="2" height="2"/><feComposite width="${o.blockSize}" height="${o.blockSize}"/><feTile result="grid"/><feComposite in="blurred" in2="grid" operator="in"/><feMorphology operator="dilate" radius="${half}"/></filter>`;
-								(document.body ?? document.documentElement)?.appendChild(svg);
-							}
-							const prevFilter = h.style.filter;
-							const prevSelect = h.style.userSelect;
-							h.setAttribute("data-demoreel-blur", "");
-							h.style.filter = prevFilter ? `${prevFilter} ${o.filterCss}` : o.filterCss;
-							h.style.userSelect = "none";
-							if (o.restoreAfterMs !== null) {
-								setTimeout(() => {
-									h.style.filter = prevFilter;
-									h.style.userSelect = prevSelect;
-									h.removeAttribute("data-demoreel-blur");
-								}, o.restoreAfterMs);
-							}
-						},
-						{
-							filterCss,
-							filterId,
-							isMosaic: blurType === "mosaic",
-							blockSize,
-							restoreAfterMs,
-						},
-					);
 				}
 			}
 		}
@@ -1809,6 +1892,13 @@ export class Scene {
 						} else if (o.direction === "up-left") {
 							x = tx + tw + gap * 0.5;
 							y = ty + th + gap * 0.5;
+						}
+						// At the edge of the window: the whole arrow stays in the picture while its target is.
+						const maxX = window.innerWidth / z;
+						const maxY = window.innerHeight / z;
+						if (tx + tw > 0 && ty + th > 0 && tx < maxX && ty < maxY) {
+							x = Math.max(0, Math.min(maxX - sizePx, x));
+							y = Math.max(0, Math.min(maxY - sizePx, y));
 						}
 						wrap.style.display = "";
 						wrap.style.left = `${x}px`;

@@ -2,8 +2,10 @@ import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
+import module from "node:module";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -75,6 +77,37 @@ describe("demoreel MCP server", () => {
 			fs.writeFileSync(f, `export default { name: "v2", async run() {} };\n`);
 			const s2 = await loadScenario(f);
 			expect(s2.name).toBe("v2");
+		} finally {
+			fs.rmSync(tmp, { recursive: true, force: true });
+		}
+	});
+
+	it.skipIf(typeof module.registerHooks !== "function")("loadScenario reloads the files a scenario imports", () => {
+		const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "demoreel-helper-"));
+		const write = (file: string, code: string) => {
+			fs.mkdirSync(path.dirname(path.join(tmp, file)), { recursive: true });
+			fs.writeFileSync(path.join(tmp, file), code);
+		};
+		try {
+			write(
+				"demo.mjs",
+				`import { name } from "./lib/index.mjs"; import { loads } from "pkg"; export default { name: name + loads, async run() {} };`,
+			);
+			write("lib/index.mjs", `export { name } from "../name.mjs";`);
+			write("name.mjs", `export const name = "old";`);
+			// Packages keep their state, like the browser they may hold.
+			write("node_modules/pkg/package.json", `{ "name": "pkg", "type": "module", "exports": "./index.js" }`);
+			write("node_modules/pkg/index.js", `import "./count.js"; export const loads = globalThis.pkgLoads;`);
+			write("node_modules/pkg/count.js", `globalThis.pkgLoads = (globalThis.pkgLoads ?? 0) + 1;`);
+			// In its own process: vitest loads modules in another way.
+			const url = (file: string) => JSON.stringify(pathToFileURL(file).href);
+			const script = `import fs from "node:fs"; import { loadScenario } from ${url(path.join(import.meta.dirname, "../src/load.ts"))};
+				const load = async () => console.log((await loadScenario(${JSON.stringify(path.join(tmp, "demo.mjs"))})).name);
+				await load();
+				fs.writeFileSync(new URL(${url(path.join(tmp, "name.mjs"))}), 'export const name = "new";');
+				await load();`;
+			const r = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8" });
+			expect(r.stdout.trim().split(/\r?\n/), r.stderr).toEqual(["old1", "new1"]);
 		} finally {
 			fs.rmSync(tmp, { recursive: true, force: true });
 		}
