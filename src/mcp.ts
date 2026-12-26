@@ -13,10 +13,11 @@ import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
 import { parseSize } from "./args.ts";
 import { outputFiles, rezoom } from "./compose.ts";
-import { checkFfmpeg, detectGpu, launchChromium } from "./env.ts";
+import { checkFfmpeg, DemoreelError, detectGpu, launchChromium } from "./env.ts";
 import { exportGif } from "./gif.ts";
 import { loadScenario } from "./load.ts";
 import { type MusicConfig, normalizeMusicConfig } from "./music.ts";
+import { validateWallpaper } from "./openscreen.ts";
 import { dryRunScenario, type RecordOptions, recordScenario, resolveStorageState } from "./record.ts";
 import { renderProject, validateProject } from "./render.ts";
 import { extractFrame, findFramesheet, reviewSheet } from "./sheet.ts";
@@ -282,6 +283,8 @@ export function createMcpServer() {
 				}
 				return { isError: true, content };
 			}
+			const wallpaperError = scenario.stage ? null : validateWallpaper(scenario.look?.wallpaper);
+			if (wallpaperError) lines.push(`WARNING run_scenario cannot render this flat: ${wallpaperError}`);
 			lines.push(
 				`dry-run "${scenario.name}": ${res.actions.length} actions ok (${(res.durationMs / 1000).toFixed(1)}s)`,
 			);
@@ -383,6 +386,9 @@ export function createMcpServer() {
 				overrides.music = mc;
 			}
 			const outDir = path.resolve(args.outDir ?? path.join("out", scenario.name));
+			const stage = args.stage === false ? false : scenario.stage || args.stage;
+			const wallpaperError = stage ? null : validateWallpaper(scenario.look?.wallpaper); // a stage shows no wallpaper
+			if (wallpaperError && args.render) throw new DemoreelError(wallpaperError);
 
 			progress(5, `Recording "${scenario.name}"...`);
 			const rec = await recordScenario(scenario, {
@@ -407,8 +413,9 @@ export function createMcpServer() {
 				marksPath: rec.marksPath,
 			};
 
+			if (wallpaperError) summary.warnings = [wallpaperError];
+
 			const content: ToolContent[] = [];
-			const stage = args.stage === false ? false : scenario.stage || args.stage;
 			if (args.render && stage) {
 				const spec = scenarioStage(scenario.name, stage === true ? true : (stage as ScenarioStage));
 				if (args.quality === "medium") spec.size ??= { width: 1280, height: 720 };

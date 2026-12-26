@@ -6,7 +6,6 @@ import { type ComposeResult, compose } from "./compose.ts";
 import { checkFfmpeg, DemoreelError, launchChromium } from "./env.ts";
 import type { IdleOptions } from "./idle.ts";
 import { type MusicInput, normalizeMusicConfig } from "./music.ts";
-import { validateWallpaper } from "./openscreen.ts";
 import { type LookOptions, resolveImageDataUrl } from "./project.ts";
 import { ScreencastRecorder } from "./recorder.ts";
 import type { CursorStyle } from "./render.ts";
@@ -165,8 +164,6 @@ function mergeScenario(input: Scenario, overrides?: Partial<Omit<Scenario, "run"
 	if (speed !== undefined && (!Number.isFinite(speed) || speed <= 0)) {
 		throw new DemoreelError(`pacing.speed must be a positive number (got ${speed})`);
 	}
-	const wallpaperErr = validateWallpaper(scenario.look?.wallpaper);
-	if (wallpaperErr) throw new DemoreelError(wallpaperErr);
 	return scenario;
 }
 
@@ -260,10 +257,13 @@ export async function recordScenario(input: Scenario, opts: RecordOptions = {}):
 			// best effort
 		}
 		process.off(sig, onSignal);
-		process.kill(process.pid, sig);
+		// Other listeners (Playwright's while the browser runs, the application's) got this signal too and
+		// decide what happens; without one, ours only replaced the default, which is to end the process.
+		if (process.listenerCount(sig) === 0) process.kill(process.pid, sig);
 	};
-	process.on("SIGINT", onSignal);
-	process.on("SIGTERM", onSignal);
+	// First in line, so that `once` listeners are still counted.
+	process.prependListener("SIGINT", onSignal);
+	process.prependListener("SIGTERM", onSignal);
 	try {
 		scene = new Scene(
 			session.page,
@@ -309,8 +309,9 @@ export async function recordScenario(input: Scenario, opts: RecordOptions = {}):
 	} finally {
 		process.off("SIGINT", onSignal);
 		process.off("SIGTERM", onSignal);
-		await (recorder as ScreencastRecorder | null)?.stop().catch(() => {});
+		// The browser first: after a failure, stop() then only waits for the frames being written, not for the page.
 		await session.close().catch(() => {});
+		await (recorder as ScreencastRecorder | null)?.stop().catch(() => {});
 		fs.rmSync(framesDir, { recursive: true, force: true });
 	}
 

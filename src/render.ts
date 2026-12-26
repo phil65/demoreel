@@ -156,13 +156,8 @@ export async function renderProject(opts: RenderOptions): Promise<RenderResult> 
 	const projectPath = path.resolve(opts.projectPath);
 	const project = readProject(projectPath);
 	const v = await validateProject(projectPath);
-	if (!v.valid) {
-		throw new DemoreelError(
-			v.errors?.length
-				? `${projectPath}: ${v.errors.join("; ")}`
-				: `${projectPath} fails OpenScreen's validateProjectData()`,
-		);
-	}
+	if (!v.valid) throw new DemoreelError(`${projectPath} fails OpenScreen's validateProjectData()`);
+	if (v.renderErrors) throw new DemoreelError(`${projectPath}: ${v.renderErrors.join("; ")}`);
 	const videoPath = projectVideoPath(project, projectPath);
 	if (!fs.existsSync(videoPath)) throw new DemoreelError(`recording not found: ${videoPath}`, "re-run `demoreel run`");
 	const cursorFile = `${videoPath}.cursor.json`;
@@ -310,6 +305,7 @@ export async function renderProject(opts: RenderOptions): Promise<RenderResult> 
 }
 
 export interface ValidationResult {
+	/** Whether OpenScreen accepts the project. */
 	valid: boolean;
 	/** Media paths as OpenScreen resolves them. */
 	media: unknown;
@@ -317,8 +313,8 @@ export interface ValidationResult {
 	changedByNormalize: string[];
 	/** The normalised editor state (what OpenScreen would load). */
 	normalized: Record<string, unknown> | null;
-	/** Additional validation errors (e.g. unbundled wallpaper paths). */
-	errors?: string[];
+	/** Why demoreel cannot render a valid project (a wallpaper only the OpenScreen app has). */
+	renderErrors?: string[];
 }
 
 /** Runs OpenScreen's own validateProjectData / normalizeProjectEditor on a project (file or object). */
@@ -332,14 +328,12 @@ export async function validateProject(project: string | Record<string, unknown>)
 	for (const [k, v] of Object.entries((data as { editor: Record<string, unknown> }).editor)) {
 		if (JSON.stringify(v) !== JSON.stringify(normalized[k])) changedByNormalize.push(k);
 	}
-	const errors: string[] = [];
-	const wpErr = validateWallpaper(typeof normalized.wallpaper === "string" ? normalized.wallpaper : undefined);
-	if (wpErr) errors.push(wpErr);
+	const wallpaperError = validateWallpaper(normalized.wallpaper as string);
 	return {
-		valid: errors.length === 0,
+		valid,
 		media: os.resolveProjectMedia(data),
 		changedByNormalize,
 		normalized,
-		...(errors.length ? { errors } : {}),
+		...(wallpaperError ? { renderErrors: [wallpaperError] } : {}),
 	};
 }

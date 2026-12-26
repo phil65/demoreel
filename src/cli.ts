@@ -20,7 +20,7 @@ import { exportGif } from "./gif.ts";
 import { initProject } from "./init.ts";
 import { loadScenario } from "./load.ts";
 import { MUSIC_PROVIDERS, type MusicConfig, type MusicProviderName, normalizeMusicConfig } from "./music.ts";
-import { PACKAGE_ROOT } from "./openscreen.ts";
+import { PACKAGE_ROOT, validateWallpaper } from "./openscreen.ts";
 import { dryRunScenario, type RecordOptions, recordScenario, resolveStorageState, saveStorageState } from "./record.ts";
 import { type RenderResult, renderProject, validateProject } from "./render.ts";
 import { extractFrame, findFramesheet, reviewSheet } from "./sheet.ts";
@@ -140,6 +140,10 @@ async function cmdRun({ positionals, flags }: ParsedArgs) {
 	}
 	const musicOverride = musicFlagOverride(flags, normalizeMusicConfig(scenario.music));
 	if (musicOverride) overrides.music = musicOverride;
+	const stage = flags.stage === false ? false : scenario.stage || flags.stage;
+	const wallpaperError = stage ? null : validateWallpaper(scenario.look?.wallpaper); // a stage shows no wallpaper
+	if (wallpaperError && flags.render !== false) throw new DemoreelError(wallpaperError);
+	if (wallpaperError) log(`warning: ${wallpaperError}`);
 	const storageState = flags.state ? String(flags.state) : undefined;
 	if (flags["dry-run"]) {
 		const res = await dryRunScenario(scenario, {
@@ -192,7 +196,6 @@ async function cmdRun({ positionals, flags }: ParsedArgs) {
 			? { ...baseMusic, src: path.resolve(path.dirname(file), baseMusic.src) }
 			: baseMusic;
 	const effectiveMusic = musicOverride ?? resolvedScenarioMusic;
-	const stage = flags.stage === false ? false : scenario.stage || flags.stage;
 	if (stage) {
 		const spec = scenarioStage(scenario.name, stage === true ? true : (stage as ScenarioStage));
 		if (flags.quality === "medium") spec.size ??= { width: 1280, height: 720 };
@@ -342,7 +345,7 @@ async function cmdValidate({ positionals, flags }: ParsedArgs) {
 	if (flags.json) console.log(JSON.stringify(v, null, 2));
 	else {
 		console.log(`valid: ${v.valid}`);
-		if (v.errors?.length) console.log(`errors: ${v.errors.join("; ")}`);
+		if (v.renderErrors) console.log(`demoreel cannot render it: ${v.renderErrors.join("; ")}`);
 		if (v.valid)
 			console.log(
 				`changed by normalizeProjectEditor: ${v.changedByNormalize.length ? v.changedByNormalize.join(", ") : "(nothing)"}`,

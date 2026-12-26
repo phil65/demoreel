@@ -50,15 +50,14 @@ export function listBundledWallpapers(): string[] {
 }
 
 /**
- * Validates a `look.wallpaper` value against the bundled renderer wallpapers when it references
- * `/wallpapers/...`. Returns an error message or `null` if valid.
+ * Why demoreel's renderer cannot show this `look.wallpaper` (a `/wallpapers/...` image that is not bundled; without
+ * the leading slash OpenScreen takes it for a colour and draws black), or `null`. The OpenScreen app has more of them.
  */
 export function validateWallpaper(wallpaper: string | undefined): string | null {
 	if (!wallpaper || !/^\/?wallpapers\//i.test(wallpaper)) return null;
 	const available = listBundledWallpapers();
 	if (available.length === 0) return null;
-	const normalized = `/${wallpaper.replace(/^\/+/, "")}`;
-	if (available.includes(normalized)) return null;
+	if (available.includes(wallpaper)) return null;
 	return `wallpaper "${wallpaper}" is not bundled with demoreel (available: ${available.join(", ")})`;
 }
 
