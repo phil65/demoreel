@@ -55,6 +55,11 @@ describe("demoreel MCP server", () => {
 		}
 	});
 
+	it("marks only tools as read-only that run no scenario and write no file", async () => {
+		const { tools } = await client.listTools();
+		expect(tools.filter((t) => t.annotations?.readOnlyHint).map((t) => t.name)).toEqual(["doctor"]);
+	});
+
 	it("returns a helpful error if inspect_page is given a PNG path", async () => {
 		const res = await client.callTool({ name: "inspect_page", arguments: { target: "out/demo/sheet.png" } });
 		expect(res.isError).toBe(true);

@@ -176,6 +176,19 @@ export interface ActionOptions {
 	navigates?: boolean;
 }
 
+export interface TypeOptions extends ActionOptions {
+	/** Empty the field first. */
+	clear?: boolean;
+	/**
+	 * Keep the text out of `timeline.json`. Default: for password fields (also with "show password") and one-time codes.
+	 * The video shows whatever the page shows.
+	 */
+	secret?: boolean;
+}
+
+/** What `timeline.json` has in place of a secret: not even its length. */
+const HIDDEN_TEXT = "••••••••";
+
 export interface ZoomOptions {
 	/** Zoom depth 1-6 (1.25x, 1.5x, 1.8x, 2.2x, 3.5x, 5x); default: derived from the element size. */
 	depth?: Depth;
@@ -417,6 +430,21 @@ export function addRedactRule(o: {
 			document.getElementById(o.id)?.remove();
 		}, left);
 	}
+}
+
+/** Runs in the page: whether typing into `el`, or into the field that a click on it focused, enters a password or code. */
+function isSecretField(el: Element): boolean {
+	let active = el.ownerDocument.activeElement;
+	while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+	return [el, active].some((field) => {
+		if (!field) return false;
+		const masked = getComputedStyle(field).getPropertyValue("-webkit-text-security");
+		return (
+			(field as HTMLInputElement).type === "password" ||
+			/\b(current-password|new-password|one-time-code)\b/.test(field.getAttribute("autocomplete") ?? "") ||
+			(masked !== "" && masked !== "none")
+		);
+	});
 }
 
 export class Scene {
@@ -1128,11 +1156,11 @@ export class Scene {
 	}
 
 	/** Alias for `scene.type()` (types with smooth cursor motion and per-character cadence). */
-	async fill(target: Target, text: string, opts: ActionOptions & { clear?: boolean } = {}) {
+	async fill(target: Target, text: string, opts: TypeOptions = {}) {
 		return this.type(target, text, opts);
 	}
 
-	async type(target: Target, text: string, opts: ActionOptions & { clear?: boolean } = {}) {
+	async type(target: Target, text: string, opts: TypeOptions = {}) {
 		await this.ensureRecording();
 		await sleep(this.ms(this.pacing.beforeAction));
 		const { loc, box, anchor, startMs, arriveMs } = await this.approachTarget(target, {
@@ -1141,6 +1169,7 @@ export class Scene {
 		});
 		const point = { ...this.cursor };
 		await this.clickHere();
+		const secret = opts.secret ?? (await loc.evaluate(isSecretField)) === true;
 		if (opts.clear) await loc.fill("");
 		await sleep(this.ms(180));
 		if (this.fast) {
@@ -1161,7 +1190,7 @@ export class Scene {
 			zoom: applyZoomAnchor(opts.zoom ?? true, anchor),
 			point,
 			label: opts.label ?? describeTarget(target),
-			text,
+			text: secret ? HIDDEN_TEXT : text,
 		});
 		await sleep(this.ms(this.pacing.afterType));
 	}

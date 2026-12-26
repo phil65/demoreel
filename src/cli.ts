@@ -21,7 +21,7 @@ import { initProject } from "./init.ts";
 import { loadScenario } from "./load.ts";
 import { MUSIC_PROVIDERS, type MusicConfig, type MusicProviderName, normalizeMusicConfig } from "./music.ts";
 import { PACKAGE_ROOT } from "./openscreen.ts";
-import { dryRunScenario, type RecordOptions, recordScenario, resolveStorageState } from "./record.ts";
+import { dryRunScenario, type RecordOptions, recordScenario, resolveStorageState, saveStorageState } from "./record.ts";
 import { type RenderResult, renderProject, validateProject } from "./render.ts";
 import { extractFrame, findFramesheet, reviewSheet } from "./sheet.ts";
 import { loadStage, renderStage, type RenderStageOptions, type StageResult } from "./stage.ts";
@@ -462,16 +462,11 @@ async function cmdLogin({ positionals, flags }: ParsedArgs) {
 		clearInterval(timer);
 		timer = null;
 
-		fs.mkdirSync(path.dirname(statePath), { recursive: true });
-		try {
-			await context.storageState({ path: statePath });
-		} catch (e) {
-			if (lastState) {
-				fs.writeFileSync(statePath, JSON.stringify(lastState, null, 2));
-			} else {
-				throw new DemoreelError(`could not save login state before browser closed: ${(e as Error).message}`);
-			}
-		}
+		const state = await context.storageState().catch((e: Error) => {
+			if (lastState) return lastState;
+			throw new DemoreelError(`could not save login state before browser closed: ${e.message}`);
+		});
+		saveStorageState(statePath, state);
 		log(`saved login state: ${statePath}`);
 		log("add .demoreel/ to .gitignore (it holds session cookies)");
 	} finally {
