@@ -10,6 +10,7 @@ import type {
 	ActionRecord,
 	ArrowAnnotation,
 	ArrowDirection,
+	Box,
 	BlurAnnotation,
 	Caption,
 	CaptionAnimation,
@@ -344,6 +345,28 @@ export function blurAnnotations(
 		});
 	}
 	return out;
+}
+
+/** Where the arrow of scene.ts is drawn in the page, in viewport px (without `cssZoom`). */
+export function pageArrowBox(box: Box, dir: ArrowDirection, sizePct: number, vp: Viewport): Box {
+	const size = Math.max(28, Math.min(vp.width, vp.height) * (sizePct / 100));
+	const gap = dir.includes("-") ? 4 : 8;
+	const x = /right$/.test(dir)
+		? box.x - size - gap
+		: /left$/.test(dir)
+			? box.x + box.width + gap
+			: box.x + (box.width - size) / 2;
+	const y = /^down/.test(dir)
+		? box.y - size - gap
+		: /^up/.test(dir)
+			? box.y + box.height + gap
+			: box.y + (box.height - size) / 2;
+	return {
+		x: Math.max(0, Math.min(vp.width - size, x)),
+		y: Math.max(0, Math.min(vp.height - size, y)),
+		width: size,
+		height: size,
+	};
 }
 
 /** Places a directional arrow box just outside a target rect pointing toward it. */

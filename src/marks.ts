@@ -19,7 +19,7 @@ import {
 	toStage,
 	zoomProgress,
 } from "./layout.ts";
-import { arrowRectForTarget, captionRect, type LookOptions } from "./project.ts";
+import { arrowRectForTarget, captionRect, type LookOptions, pageArrowBox } from "./project.ts";
 import type {
 	ActionRecord,
 	ArrowAnnotation,
@@ -248,12 +248,18 @@ export function buildMarks(input: MarksInput): Marks {
 		if (a.rect) {
 			rect = clipUnit({ x: a.rect.x / 100, y: a.rect.y / 100, w: a.rect.width / 100, h: a.rect.height / 100 });
 		} else if (a.box) {
-			const cropped = clipRect(boxToStage(layout, vp, a.box), layout.video);
+			// Mode "dom": drawn in the page, see the arrow in scene.ts.
+			const box = a.mode === "dom" ? pageArrowBox(a.box, a.direction, sizePct, vp) : a.box;
+			const cropped = clipRect(boxToStage(layout, vp, box), layout.video);
 			if (!cropped) continue;
 			const sampleT = Math.min(a.endMs, a.startMs + Math.min(350, (a.endMs - a.startMs) / 2));
 			const stage = applyCamera(cropped, zr, sampleT);
-			const r = arrowRectForTarget(stage, a.direction, sizePct);
-			rect = clipUnit({ x: r.x / 100, y: r.y / 100, w: r.width / 100, h: r.height / 100 });
+			if (a.mode === "dom") {
+				rect = clipUnit(stage);
+			} else {
+				const r = arrowRectForTarget(stage, a.direction, sizePct);
+				rect = clipUnit({ x: r.x / 100, y: r.y / 100, w: r.width / 100, h: r.height / 100 });
+			}
 		}
 		marks.regions.push({
 			start,

@@ -176,17 +176,25 @@ export class ScreencastRecorder {
 			ff.on("error", reject);
 			ff.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`ffmpeg exited ${code}: ${err}`))));
 		});
+		// If ffmpeg ends early, writing fails with EPIPE; `done` has the reason.
+		ff.stdin.on("error", () => {});
+		let ended = false;
+		const end = done
+			.catch(() => {})
+			.then(() => {
+				ended = true;
+			});
 		let idx = 0;
 		let cachedIdx = -1;
 		let cached: Buffer = first;
-		for (let k = 0; k < total; k++) {
+		for (let k = 0; k < total && !ended; k++) {
 			const t = this.t0 + (k * 1000) / fps;
 			while (idx + 1 < this.frames.length && this.frames[idx + 1].ts <= t) idx++;
 			if (idx !== cachedIdx) {
 				cached = await fs.promises.readFile(this.frames[idx].file);
 				cachedIdx = idx;
 			}
-			if (!ff.stdin.write(cached)) await new Promise((r) => ff.stdin.once("drain", r));
+			if (!ff.stdin.write(cached)) await Promise.race([new Promise((r) => ff.stdin.once("drain", r)), end]);
 		}
 		ff.stdin.end();
 		await done;

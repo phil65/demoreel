@@ -8,6 +8,9 @@ import { DemoreelError } from "./env.ts";
 
 export const STAGE_SCHEMA_URL = "https://raw.githubusercontent.com/phil65/demoreel/main/schema/stage.schema.json";
 
+/** Names become the output file's: no path, no hidden file. */
+export const FILE_STEM = /^[^./\\][^/\\]*$/;
+
 const ms = z.number().min(0);
 const moment = z
 	.union([ms, z.string().min(1)])
@@ -95,7 +98,7 @@ export const stageSchema = z.strictObject({
 	$schema: z.string().optional(),
 	name: z
 		.string()
-		.regex(/^[^./\\][^/\\]*$/, "expected a plain file name")
+		.regex(FILE_STEM, "expected a plain file name")
 		.optional()
 		.describe("Output file stem (default: the stage file's name)."),
 	size: z
