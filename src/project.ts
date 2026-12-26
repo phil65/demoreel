@@ -402,6 +402,7 @@ export function arrowAnnotations(
 		figureData: { arrowDirection: ArrowDirection; color: string; strokeWidth: number };
 	}> = [];
 	for (const a of arrows) {
+		if (a.mode === "dom") continue;
 		const sizePct = Math.min(40, Math.max(3, a.size ?? 9));
 		let rect: { x: number; y: number; width: number; height: number };
 		if (a.rect) {

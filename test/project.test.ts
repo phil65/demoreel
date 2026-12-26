@@ -475,6 +475,30 @@ describe("OpenScreen blur, arrow, image/watermark, captionAnimation, showBlur, a
 			expect(afterKeys.project.editor.cursorTheme).toBe("minimal");
 			expect(afterKeys.project.editor.annotationRegions.some((a) => a.id === "keycap-1")).toBe(true);
 
+			// ... and calculate positions for the picture as it was edited
+			edited.editor.padding = 0;
+			edited.editor.cropRegion = { x: 0.5, y: 0.5, width: 0.5, height: 0.5 };
+			fs.writeFileSync(res.projectPath, JSON.stringify(edited, null, 2));
+			const tl = JSON.parse(fs.readFileSync(path.join(tmp, "timeline.json"), "utf8"));
+			tl.actions = [
+				{
+					kind: "click",
+					startMs: 500,
+					arriveMs: 900,
+					endMs: 1000,
+					zoom: false,
+					point: { x: 960, y: 540 },
+					box: { x: 940, y: 520, width: 40, height: 40 },
+				},
+			];
+			fs.writeFileSync(path.join(tmp, "timeline.json"), JSON.stringify(tl));
+			const point = rezoom(tmp).marks.points[0];
+			expect([point.x, point.y]).toEqual([0.5, 0.5]);
+			fs.writeFileSync(
+				res.projectPath,
+				JSON.stringify({ ...edited, editor: { ...edited.editor, padding: 12 } }, null, 2),
+			);
+
 			// rezoom with an explicit look override (e.g. crop + padding) updates only those fields
 			const afterOverride = rezoom(tmp, { look: { padding: 25, crop: { x: 0.1, y: 0, width: 0.8, height: 1 } } });
 			expect(afterOverride.project.editor.wallpaper).toBe("#112233");

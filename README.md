@@ -183,7 +183,7 @@ Good to know:
 | `click(target, { zoom, label, navigates })` | eased cursor travel, aim, click; zooms by default |
 | `select(target, value, { zoom, label })` | move to a `<select>` and pick an option cleanly |
 | `drag(from, to \| { dx, dy }, { duration, zoom })` | 60 Hz cursor-tracked drag (3D canvases, sliders, drag-and-drop) |
-| `type(target, text, { clear, zoom })` | click into a field and type with human-ish timing |
+| `type(target, text, { clear, zoom, secret })` | click into a field and type with human-ish timing; passwords and one-time codes (and any text with `secret: true`) are not written to `timeline.json` |
 | `hover(target, { dwell, zoom })` | move there and rest (no zoom unless asked) |
 | `moveTo(target \| {x, y})` | move the cursor, nothing else |
 | `scroll(target \| { by: px })` | smooth scroll (the page's or the target's scroll container) |
