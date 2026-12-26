@@ -16,7 +16,7 @@ import {
 	normalizeMusicConfig,
 	resolveMusicTrack,
 } from "./music.ts";
-import { openscreenProjectApi, rendererDir } from "./openscreen.ts";
+import { openscreenProjectApi, rendererDir, validateWallpaper } from "./openscreen.ts";
 import { type Handler, sendFile, serveStatic } from "./server.ts";
 import { probeDuration } from "./sheet.ts";
 import type { SpeedRegion, TrimRegion, VoiceCue } from "./types.ts";
@@ -156,7 +156,13 @@ export async function renderProject(opts: RenderOptions): Promise<RenderResult> 
 	const projectPath = path.resolve(opts.projectPath);
 	const project = readProject(projectPath);
 	const v = await validateProject(projectPath);
-	if (!v.valid) throw new DemoreelError(`${projectPath} fails OpenScreen's validateProjectData()`);
+	if (!v.valid) {
+		throw new DemoreelError(
+			v.errors?.length
+				? `${projectPath}: ${v.errors.join("; ")}`
+				: `${projectPath} fails OpenScreen's validateProjectData()`,
+		);
+	}
 	const videoPath = projectVideoPath(project, projectPath);
 	if (!fs.existsSync(videoPath)) throw new DemoreelError(`recording not found: ${videoPath}`, "re-run `demoreel run`");
 	const cursorFile = `${videoPath}.cursor.json`;
@@ -311,6 +317,8 @@ export interface ValidationResult {
 	changedByNormalize: string[];
 	/** The normalised editor state (what OpenScreen would load). */
 	normalized: Record<string, unknown> | null;
+	/** Additional validation errors (e.g. unbundled wallpaper paths). */
+	errors?: string[];
 }
 
 /** Runs OpenScreen's own validateProjectData / normalizeProjectEditor on a project (file or object). */
@@ -324,5 +332,14 @@ export async function validateProject(project: string | Record<string, unknown>)
 	for (const [k, v] of Object.entries((data as { editor: Record<string, unknown> }).editor)) {
 		if (JSON.stringify(v) !== JSON.stringify(normalized[k])) changedByNormalize.push(k);
 	}
-	return { valid, media: os.resolveProjectMedia(data), changedByNormalize, normalized };
+	const errors: string[] = [];
+	const wpErr = validateWallpaper(typeof normalized.wallpaper === "string" ? normalized.wallpaper : undefined);
+	if (wpErr) errors.push(wpErr);
+	return {
+		valid: errors.length === 0,
+		media: os.resolveProjectMedia(data),
+		changedByNormalize,
+		normalized,
+		...(errors.length ? { errors } : {}),
+	};
 }

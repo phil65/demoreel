@@ -30,6 +30,7 @@ export class ScreencastRecorder {
 	private lastFrameData: string | null = null;
 	private pending: Promise<unknown>[] = [];
 	private stopTs = 0;
+	private stoppedResult: { durationMs: number; frameCount: number } | null = null;
 	private firstFrame: Promise<void>;
 	private resolveFirst!: () => void;
 	frameSize = { width: 0, height: 0 };
@@ -105,10 +106,12 @@ export class ScreencastRecorder {
 	}
 
 	async stop(): Promise<{ durationMs: number; frameCount: number }> {
+		if (this.stoppedResult) return this.stoppedResult;
 		this.stopTs = Date.now();
 		await this.session?.send("Page.stopScreencast").catch(() => {});
-		await Promise.all(this.pending);
-		return { durationMs: this.stopTs - this.t0, frameCount: this.frames.length };
+		await Promise.allSettled(this.pending);
+		this.stoppedResult = { durationMs: this.stopTs - this.t0, frameCount: this.frames.length };
+		return this.stoppedResult;
 	}
 
 	/**
