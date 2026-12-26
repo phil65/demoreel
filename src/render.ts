@@ -16,7 +16,7 @@ import {
 	normalizeMusicConfig,
 	resolveMusicTrack,
 } from "./music.ts";
-import { openscreenProjectApi, rendererDir } from "./openscreen.ts";
+import { openscreenProjectApi, rendererDir, validateWallpaper } from "./openscreen.ts";
 import { type Handler, sendFile, serveStatic } from "./server.ts";
 import { probeDuration } from "./sheet.ts";
 import type { SpeedRegion, TrimRegion, VoiceCue } from "./types.ts";
@@ -157,6 +157,7 @@ export async function renderProject(opts: RenderOptions): Promise<RenderResult> 
 	const project = readProject(projectPath);
 	const v = await validateProject(projectPath);
 	if (!v.valid) throw new DemoreelError(`${projectPath} fails OpenScreen's validateProjectData()`);
+	if (v.renderErrors) throw new DemoreelError(`${projectPath}: ${v.renderErrors.join("; ")}`);
 	const videoPath = projectVideoPath(project, projectPath);
 	if (!fs.existsSync(videoPath)) throw new DemoreelError(`recording not found: ${videoPath}`, "re-run `demoreel run`");
 	const cursorFile = `${videoPath}.cursor.json`;
@@ -304,6 +305,7 @@ export async function renderProject(opts: RenderOptions): Promise<RenderResult> 
 }
 
 export interface ValidationResult {
+	/** Whether OpenScreen accepts the project. */
 	valid: boolean;
 	/** Media paths as OpenScreen resolves them. */
 	media: unknown;
@@ -311,6 +313,8 @@ export interface ValidationResult {
 	changedByNormalize: string[];
 	/** The normalised editor state (what OpenScreen would load). */
 	normalized: Record<string, unknown> | null;
+	/** Why demoreel cannot render a valid project (a wallpaper only the OpenScreen app has). */
+	renderErrors?: string[];
 }
 
 /** Runs OpenScreen's own validateProjectData / normalizeProjectEditor on a project (file or object). */
@@ -324,5 +328,12 @@ export async function validateProject(project: string | Record<string, unknown>)
 	for (const [k, v] of Object.entries((data as { editor: Record<string, unknown> }).editor)) {
 		if (JSON.stringify(v) !== JSON.stringify(normalized[k])) changedByNormalize.push(k);
 	}
-	return { valid, media: os.resolveProjectMedia(data), changedByNormalize, normalized };
+	const wallpaperError = validateWallpaper(normalized.wallpaper as string);
+	return {
+		valid,
+		media: os.resolveProjectMedia(data),
+		changedByNormalize,
+		normalized,
+		...(wallpaperError ? { renderErrors: [wallpaperError] } : {}),
+	};
 }

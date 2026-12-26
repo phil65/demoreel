@@ -38,6 +38,29 @@ export function rendererDir(): string {
 	return RENDERER_DIR;
 }
 
+/** Lists bundled OpenScreen wallpaper paths (e.g. `"/wallpapers/wallpaper1.jpg"`). */
+export function listBundledWallpapers(): string[] {
+	const dir = path.join(RENDERER_DIR, "wallpapers");
+	if (!fs.existsSync(dir)) return [];
+	return fs
+		.readdirSync(dir)
+		.filter((f) => /\.(jpe?g|png|webp)$/i.test(f))
+		.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+		.map((f) => `/wallpapers/${f}`);
+}
+
+/**
+ * Why demoreel's renderer cannot show this `look.wallpaper` (a `/wallpapers/...` image that is not bundled; without
+ * the leading slash OpenScreen takes it for a colour and draws black), or `null`. The OpenScreen app has more of them.
+ */
+export function validateWallpaper(wallpaper: string | undefined): string | null {
+	if (!wallpaper || !/^\/?wallpapers\//i.test(wallpaper)) return null;
+	const available = listBundledWallpapers();
+	if (available.length === 0) return null;
+	if (available.includes(wallpaper)) return null;
+	return `wallpaper "${wallpaper}" is not bundled with demoreel (available: ${available.join(", ")})`;
+}
+
 let api: Promise<OpenScreenProjectApi> | null = null;
 
 export function openscreenProjectApi(): Promise<OpenScreenProjectApi> {

@@ -29,7 +29,9 @@ export class ScreencastRecorder {
 	private frames: FrameInfo[] = [];
 	private lastFrameData: string | null = null;
 	private pending: Promise<unknown>[] = [];
+	private writeError: Error | null = null;
 	private stopTs = 0;
+	private stoppedResult: { durationMs: number; frameCount: number } | null = null;
 	private firstFrame: Promise<void>;
 	private resolveFirst!: () => void;
 	frameSize = { width: 0, height: 0 };
@@ -67,7 +69,11 @@ export class ScreencastRecorder {
 			const file = path.join(this.dir, `f${String(index).padStart(6, "0")}.jpg`);
 			const ts = (ev.metadata.timestamp ?? Date.now() / 1000) * 1000;
 			this.frames.push({ file, ts });
-			this.pending.push(fs.promises.writeFile(file, Buffer.from(ev.data, "base64")));
+			this.pending.push(
+				fs.promises.writeFile(file, Buffer.from(ev.data, "base64")).catch((e) => {
+					this.writeError ??= e;
+				}),
+			);
 			if (index === 0) {
 				this.frameSize = {
 					width: Math.round(ev.metadata.deviceWidth * (ev.metadata.pageScaleFactor ?? 1)),
@@ -105,10 +111,12 @@ export class ScreencastRecorder {
 	}
 
 	async stop(): Promise<{ durationMs: number; frameCount: number }> {
+		if (this.stoppedResult) return this.stoppedResult;
 		this.stopTs = Date.now();
 		await this.session?.send("Page.stopScreencast").catch(() => {});
 		await Promise.all(this.pending);
-		return { durationMs: this.stopTs - this.t0, frameCount: this.frames.length };
+		this.stoppedResult = { durationMs: this.stopTs - this.t0, frameCount: this.frames.length };
+		return this.stoppedResult;
 	}
 
 	/**
@@ -116,6 +124,7 @@ export class ScreencastRecorder {
 	 * latest captured frame (sample-and-hold) and pipe its JPEG to ffmpeg, so timing is exact.
 	 */
 	async encode(outPath: string, fps = 30) {
+		if (this.writeError) throw this.writeError;
 		const first = await fs.promises.readFile(this.frames[0].file);
 		this.frameSize = jpegSize(first) ?? this.frameSize;
 		const total = Math.max(1, Math.round(((this.stopTs - this.t0) / 1000) * fps));
