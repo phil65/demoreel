@@ -140,7 +140,7 @@ await recordScenario({ name: "s", viewport: { width: 320, height: 180 }, async r
 	await new Promise((r) => setTimeout(r, 500));
 	throw new Error("stopped");
 } }, { outDir }).catch((e) => console.log(e.message));
-console.log("signals", signals, "frames", fs.existsSync(outDir + "/.frames"));
+console.log("signals " + signals + " frames " + fs.existsSync(outDir + "/.frames"));
 `,
 			);
 			const { stdout } = spawnSync(process.execPath, [script], { encoding: "utf8" });
