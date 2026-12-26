@@ -159,14 +159,14 @@ export function createMcpServer() {
 		{
 			title: "Inspect a URL or scenario end state",
 			description:
-				"Returns the ARIA accessibility snapshot (YAML tree) and an optional inline PNG screenshot of a URL, or dry-runs a scenario file and inspects its end/failure state.",
+				"Returns the ARIA accessibility snapshot (YAML tree) and an optional inline PNG screenshot of a URL, or dry-runs a scenario file (its code runs with the server's rights) and inspects its end/failure state.",
 			inputSchema: z.object({
 				target: z.string().describe("HTTP(S) URL or path to a *.scenario.ts/.mts/.mjs file."),
 				screenshot: z.boolean().optional().default(true).describe("Return an inline PNG screenshot (default true)."),
 				viewport: z.string().optional().describe("Optional WxH viewport override, e.g. '1280x800'."),
 				state: z.string().optional().describe("Optional Playwright storageState JSON file path."),
 			}),
-			annotations: { readOnlyHint: true, openWorldHint: true },
+			annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
 		},
 		async ({ target, screenshot, viewport, state }) => {
 			if (/\.(png|jpe?g|webp|gif|mp4|webm)$/i.test(target)) {
@@ -229,7 +229,7 @@ export function createMcpServer() {
 		{
 			title: "Dry-run a scenario",
 			description:
-				"Runs a scenario in fast mode (no sleeps, no ffmpeg, no output files) to verify every selector and action in seconds. On failure, includes the ARIA snapshot and failure screenshot.",
+				"Runs a scenario (its code runs with the server's rights) in fast mode (no sleeps, no ffmpeg, no output files) to verify every selector and action in seconds. On failure, includes the ARIA snapshot and failure screenshot.",
 			inputSchema: z.object({
 				scenarioPath: z.string().describe("Path to the scenario file (*.scenario.ts/.mts/.mjs)."),
 				viewport: z.string().optional().describe("Optional WxH viewport override."),
@@ -241,7 +241,7 @@ export function createMcpServer() {
 				voice: z.string().optional().describe("Override voiceover voice ID."),
 				noVoice: z.boolean().optional().describe("Skip TTS synthesis during dry-run."),
 			}),
-			annotations: { readOnlyHint: true, openWorldHint: true },
+			annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
 		},
 		async ({ scenarioPath, viewport, state, voiceProvider, voice, noVoice }) => {
 			const file = path.resolve(scenarioPath);
@@ -659,9 +659,9 @@ export function createMcpServer() {
 			inputSchema: z.object({
 				target: z.string().describe("Path to an MP4 file or a demoreel output directory."),
 				seconds: z.number().min(0).describe("Timestamp in seconds."),
-				outPath: z.string().optional().describe("Optional output PNG path."),
+				outPath: z.string().optional().describe("Optional output PNG path (an existing file is replaced)."),
 			}),
-			annotations: { readOnlyHint: true, openWorldHint: false },
+			annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
 		},
 		async ({ target, seconds, outPath }) => {
 			const { videoPath } = resolveVideoTarget(target);
