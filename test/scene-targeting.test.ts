@@ -411,4 +411,83 @@ describe.skipIf(!hasChromium)("Scene targeting, scrolling, iframes, actionabilit
 			expect(res.actions.filter((a) => a.kind === "scroll").length, name).toBe(ok ? 1 : 0);
 		}
 	});
+
+	it("drag(from, to) re-reads source coordinates after preparing destination scrolls the page, and fails if source scrolls off-screen (#34)", async () => {
+		const tracker =
+			`<script>window.downOn=null;window.upOn=null;` +
+			`addEventListener("mousedown",e=>window.downOn=e.target.id||e.target.tagName,true);` +
+			`addEventListener("mouseup",e=>window.upOn=e.target.id||e.target.tagName,true);</script>`;
+		const pageUrl = (body: string) => `data:text/html,${encodeURIComponent(`<!doctype html>${tracker}${body}`)}`;
+
+		// Both elements fit in the 360px viewport simultaneously once scrolled.
+		let downOn = "";
+		let upOn = "";
+		const bothFit = await dryRunScenario({
+			name: "drag-scroll-page",
+			viewport: { width: 640, height: 360 },
+			async run(scene) {
+				await scene.goto(
+					pageUrl(
+						`<style>body{margin:0;height:1200px}div{position:absolute;left:100px;width:120px;height:40px}</style>` +
+							`<div id=from style="top:280px;background:blue">from</div>` +
+							`<div id=to style="top:460px;background:green">to</div>`,
+					),
+				);
+				await scene.drag("#from", "#to");
+				const res = await scene.page.evaluate(() => ({
+					downOn: (window as unknown as { downOn?: string }).downOn ?? "",
+					upOn: (window as unknown as { upOn?: string }).upOn ?? "",
+				}));
+				downOn = res.downOn;
+				upOn = res.upOn;
+			},
+		});
+		expect(bothFit.ok, bothFit.error?.message).toBe(true);
+		expect(downOn).toBe("from");
+		expect(upOn).toBe("to");
+
+		// Same inside a scrollable container where both items fit together.
+		downOn = "";
+		upOn = "";
+		const inContainer = await dryRunScenario({
+			name: "drag-scroll-container",
+			viewport: { width: 640, height: 360 },
+			async run(scene) {
+				await scene.goto(
+					pageUrl(
+						`<style>body{margin:0}#box{position:relative;height:200px;width:300px;overflow:auto}.item{position:absolute;left:20px;width:120px;height:40px}</style>` +
+							`<div id=box><div style="height:600px"></div><div id=from class=item style="top:140px">from</div><div id=to class=item style="top:260px">to</div></div>`,
+					),
+				);
+				await scene.drag("#from", "#to");
+				const res = await scene.page.evaluate(() => ({
+					downOn: (window as unknown as { downOn?: string }).downOn ?? "",
+					upOn: (window as unknown as { upOn?: string }).upOn ?? "",
+				}));
+				downOn = res.downOn;
+				upOn = res.upOn;
+			},
+		});
+		expect(inContainer.ok, inContainer.error?.message).toBe(true);
+		expect(downOn).toBe("from");
+		expect(upOn).toBe("to");
+
+		// Too far apart to fit in the viewport simultaneously: must fail with a clear error.
+		const tooFar = await dryRunScenario({
+			name: "drag-too-far",
+			viewport: { width: 640, height: 360 },
+			async run(scene) {
+				await scene.goto(
+					pageUrl(
+						`<style>body{margin:0;height:1600px}div{position:absolute;left:100px;width:120px;height:40px}</style>` +
+							`<div id=from style="top:40px;background:blue">from</div>` +
+							`<div id=to style="top:900px;background:green">to</div>`,
+					),
+				);
+				await scene.drag("#from", "#to");
+			},
+		});
+		expect(tooFar.ok).toBe(false);
+		expect(tooFar.error?.message).toMatch(/cannot drag.*scrolled out of view/i);
+	});
 });
