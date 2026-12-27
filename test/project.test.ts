@@ -509,4 +509,64 @@ describe("OpenScreen blur, arrow, image/watermark, captionAnimation, showBlur, a
 			fs.rmSync(tmp, { recursive: true, force: true });
 		}
 	});
+
+	it("rezoom merges partial trimIdle options with existing scenario trimIdle settings (#33)", async () => {
+		const fs = await import("node:fs");
+		const os = await import("node:os");
+		const path = await import("node:path");
+		const { compose, rezoom } = await import("../src/compose.ts");
+		const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "demoreel-rezoom-trim-"));
+		try {
+			const videoPath = path.join(tmp, "recording.mp4");
+			fs.writeFileSync(videoPath, "");
+			compose({
+				name: "demo",
+				outDir: tmp,
+				videoPath,
+				durationMs: 10000,
+				frameCount: 30,
+				viewport: { width: 640, height: 360 },
+				frameSize: { width: 640, height: 360 },
+				actions: [
+					{ kind: "click", startMs: 500, arriveMs: 700, endMs: 800, box: { x: 10, y: 10, width: 40, height: 20 } },
+					{ kind: "click", startMs: 7000, arriveMs: 7200, endMs: 7300, box: { x: 10, y: 10, width: 40, height: 20 } },
+				],
+				captions: [],
+				samples: [],
+				frameTimes: [],
+				timings: {},
+				trimIdle: { mode: "speed", speed: 4, minMs: 1500, keepMs: 600 },
+			});
+
+			// Partial override (e.g. MCP ignoreFrames or CLI --idle-options) preserves existing trimIdle options.
+			const withIgnore = rezoom(tmp, { trimIdle: { ignoreFrames: true } });
+			expect(withIgnore.timeline.options.trimIdle).toEqual({
+				mode: "speed",
+				speed: 4,
+				minMs: 1500,
+				keepMs: 600,
+				ignoreFrames: true,
+			});
+			expect(withIgnore.timeline.trimRegions).toHaveLength(0);
+			expect(withIgnore.timeline.speedRegions).toHaveLength(2);
+
+			// Empty object override (e.g. CLI --trim-idle or MCP trimIdle: true) also preserves existing options.
+			const withEmpty = rezoom(tmp, { trimIdle: {} });
+			expect(withEmpty.timeline.options.trimIdle).toEqual({
+				mode: "speed",
+				speed: 4,
+				minMs: 1500,
+				keepMs: 600,
+				ignoreFrames: true,
+			});
+
+			// Explicit false still disables idle trimming.
+			const disabled = rezoom(tmp, { trimIdle: false });
+			expect(disabled.timeline.options.trimIdle).toBe(false);
+			expect(disabled.timeline.trimRegions).toHaveLength(0);
+			expect(disabled.timeline.speedRegions).toHaveLength(0);
+		} finally {
+			fs.rmSync(tmp, { recursive: true, force: true });
+		}
+	});
 });

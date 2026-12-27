@@ -212,16 +212,21 @@ export function findWordTiming(
 	query: string | RegExp,
 	fromIndex = 0,
 ): { timing: WordTiming; index: number } | null {
-	const norm = (s: string) => s.toLowerCase().replace(/^[^a-z0-9]+|[^a-z0-9]+$/gi, "");
+	const norm = (s: string) => s.toLowerCase().replace(/^[^\p{L}\p{N}\p{M}]+|[^\p{L}\p{N}\p{M}]+$/gu, "");
 	const needle = typeof query === "string" ? norm(query) : null;
+	if (needle === "") return null;
 	const searchFrom = (start: number) => {
+		if (typeof query === "string") {
+			for (let i = start; i < timings.length; i++) {
+				if (norm(timings[i].text) === needle) return { timing: timings[i], index: i };
+			}
+			for (let i = start; i < timings.length; i++) {
+				if (timings[i].text.toLowerCase().includes(needle as string)) return { timing: timings[i], index: i };
+			}
+			return null;
+		}
 		for (let i = start; i < timings.length; i++) {
-			const t = timings[i];
-			const matched =
-				typeof query === "string"
-					? norm(t.text) === (needle as string) || t.text.toLowerCase().includes(needle as string)
-					: query.test(t.text);
-			if (matched) return { timing: t, index: i };
+			if (query.test(timings[i].text)) return { timing: timings[i], index: i };
 		}
 		return null;
 	};

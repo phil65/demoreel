@@ -56,6 +56,29 @@ describe("voice utilities", () => {
 		expect(findWordTiming(timings, "missing")).toBeNull();
 	});
 
+	it("findWordTiming preserves non-ASCII characters, ignores empty/punctuation queries, and prefers exact words over substrings (#32)", () => {
+		const timings = [
+			{ text: "Click", offsetMs: 0, durationMs: 200, estimated: false },
+			{ text: "main", offsetMs: 300, durationMs: 200, estimated: false },
+			{ text: "保存。", offsetMs: 1200, durationMs: 300, estimated: false },
+			{ text: "in", offsetMs: 1800, durationMs: 150, estimated: false },
+			{ text: "«Öffnen»", offsetMs: 2100, durationMs: 250, estimated: false },
+			{ text: "Настройки,", offsetMs: 2400, durationMs: 300, estimated: false },
+			{ text: "À", offsetMs: 2800, durationMs: 100, estimated: false },
+			{ text: "नमस्ते!", offsetMs: 3000, durationMs: 300, estimated: false },
+		];
+		expect(findWordTiming(timings, "保存")).toMatchObject({ index: 2, timing: { offsetMs: 1200 } });
+		expect(findWordTiming(timings, "in")).toMatchObject({ index: 3, timing: { offsetMs: 1800 } });
+		expect(findWordTiming(timings, "ain")).toMatchObject({ index: 1, timing: { offsetMs: 300 } });
+		expect(findWordTiming(timings, "öffnen")).toMatchObject({ index: 4, timing: { offsetMs: 2100 } });
+		expect(findWordTiming(timings, "Настройки")).toMatchObject({ index: 5, timing: { offsetMs: 2400 } });
+		expect(findWordTiming(timings, "à")).toMatchObject({ index: 6, timing: { offsetMs: 2800 } });
+		expect(findWordTiming(timings, "नमस्ते")).toMatchObject({ index: 7, timing: { offsetMs: 3000 } });
+		expect(findWordTiming(timings, "")).toBeNull();
+		expect(findWordTiming(timings, "...")).toBeNull();
+		expect(findWordTiming(timings, "不存在")).toBeNull();
+	});
+
 	it("buildVoiceVtt shifts timestamps through trim regions", () => {
 		const cues: VoiceCue[] = [
 			{

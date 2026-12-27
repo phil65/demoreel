@@ -332,6 +332,8 @@ interface Inspected {
 	kind: CursorKind;
 	/** Whether all of the element can be seen (not cut off by a scroller, a frame or the window). */
 	inView?: boolean;
+	/** Whether any part of the element is visible (not completely clipped by a scroller, frame or window). */
+	visible?: boolean;
 	/** Box of the closest `data-demoreel-zoom` ancestor (incl. the element itself). */
 	anchor?: { box: Box; value: string };
 }
@@ -600,8 +602,8 @@ export class Scene {
 				});
 				io.observe(el);
 			});
-			const inView =
-				v.width > 0 && v.height > 0 && Math.abs(v.width - b.width) <= 1 && Math.abs(v.height - b.height) <= 1;
+			const visible = v.width > 0 && v.height > 0;
+			const inView = visible && Math.abs(v.width - b.width) <= 1 && Math.abs(v.height - b.height) <= 1;
 			// The centre of the box can be outside of the element: a link over two lines has one rect per line, and an
 			// ellipsis cuts off the rest of a long name.
 			const pieces = [...el.getClientRects()].map((c) => {
@@ -620,6 +622,7 @@ export class Scene {
 				box: { x: r.x, y: r.y, width: r.width, height: r.height },
 				...(area(aim) > 0 ? { aim } : {}),
 				inView,
+				visible,
 				kind:
 					cursor === "pointer" || (cursor === "auto" && clickable)
 						? "pointer"
@@ -638,6 +641,7 @@ export class Scene {
 
 		let { box, aim, anchor } = info;
 		let inView = info.inView ?? true;
+		let visible = info.visible ?? true;
 		if (typeof loc.elementHandle === "function") {
 			const handle = await loc.elementHandle();
 			try {
@@ -677,6 +681,9 @@ export class Scene {
 						) {
 							inView = false;
 						}
+						if (box.x + box.width <= o.x || box.x >= o.x + o.cw || box.y + box.height <= o.y || box.y >= o.y + o.ch) {
+							visible = false;
+						}
 					} finally {
 						await frameEl.dispose().catch(() => {});
 					}
@@ -685,7 +692,7 @@ export class Scene {
 				await handle?.dispose().catch(() => {});
 			}
 		}
-		return { ...info, box, aim: aim ?? box, anchor, inView };
+		return { ...info, box, aim: aim ?? box, anchor, inView, visible };
 	}
 
 	private inViewport(box: Box) {
@@ -701,11 +708,11 @@ export class Scene {
 	}
 
 	/** Scrolls the target into view (animated, recorded) if needed and returns its box. */
-	private async prepare(target: Target) {
+	private async prepare(target: Target, alsoVisible?: Locator) {
 		const loc = this.locate(target);
 		let info = await this.inspect(loc, target);
 		if (info.inView === false || !this.inViewport(info.box)) {
-			await this.scrollTo(loc);
+			await this.scrollTo(loc, undefined, undefined, alsoVisible);
 			info = await this.inspect(loc, target);
 			if ((info.inView === false || !this.inViewport(info.box)) && typeof loc.scrollIntoViewIfNeeded === "function") {
 				await loc.scrollIntoViewIfNeeded().catch(() => {});
@@ -1117,10 +1124,12 @@ export class Scene {
 		let aim: Box | undefined;
 		let kind: CursorKind = "arrow";
 		let anchor: Inspected["anchor"];
+		let fromLoc: Locator | undefined;
 		if (isPoint(from)) {
 			fromPoint = from;
 		} else {
 			const info = await this.prepare(from);
+			fromLoc = info.loc;
 			box = info.box;
 			aim = info.aim;
 			kind = info.kind;
@@ -1133,8 +1142,28 @@ export class Scene {
 		} else if (isPoint(to)) {
 			toPoint = to;
 		} else {
-			const info = await this.prepare(to);
+			const info = await this.prepare(to, fromLoc);
 			toPoint = this.aimPoint(info.aim);
+			if (fromLoc && !isPoint(from)) {
+				const fresh = await this.inspect(fromLoc, from);
+				const nextFromPoint = { x: fresh.aim.x + fresh.aim.width / 2, y: fresh.aim.y + fresh.aim.height / 2 };
+				const visible =
+					fresh.visible !== false &&
+					nextFromPoint.x >= 0 &&
+					nextFromPoint.x <= this.viewport.width &&
+					nextFromPoint.y >= 0 &&
+					nextFromPoint.y <= this.viewport.height;
+				if (!visible) {
+					throw new Error(
+						`cannot drag from ${describeTarget(from)} to ${describeTarget(to)}: source scrolled out of view when revealing destination`,
+					);
+				}
+				box = fresh.box;
+				aim = fresh.aim;
+				kind = fresh.kind;
+				anchor = fresh.anchor;
+				fromPoint = nextFromPoint;
+			}
 		}
 		const startMs = this.now();
 		await this.travel(fromPoint, aim ?? null, kind);
@@ -1271,11 +1300,17 @@ export class Scene {
 	 * Scrolls until the target can be seen. `"always"`: asked for by the scenario, so also when it can be seen already;
 	 * `"uncover"`: to the middle of its scrollers, away from a sticky bar.
 	 */
-	private async scrollTo(loc: Locator, duration?: number, mode?: "always" | "uncover") {
+	private async scrollTo(loc: Locator, duration?: number, mode?: "always" | "uncover", alsoVisible?: Locator) {
 		const startMs = this.now();
 		const scrollTargetInOwnFrame = async (
 			el: Element,
-			opts: { durOverride: number | null; speed: number; fast: boolean; mode?: "always" | "uncover" },
+			opts: {
+				durOverride: number | null;
+				speed: number;
+				fast: boolean;
+				mode?: "always" | "uncover";
+				other?: Element | null;
+			},
 		) => {
 			const html = document.documentElement;
 			const docScroller = document.scrollingElement ?? html;
@@ -1286,6 +1321,14 @@ export class Scene {
 			const isScrollX = (n: Element) => {
 				const s = getComputedStyle(n);
 				return /(auto|scroll|overlay)/.test(s.overflowX) && n.scrollWidth > n.clientWidth + 1;
+			};
+			const hasDescendant = (root: Element, target: Element): boolean => {
+				let cur: Node | null = target;
+				while (cur) {
+					if (cur === root) return true;
+					cur = cur.parentNode ?? (cur instanceof ShadowRoot ? cur.host : null);
+				}
+				return false;
 			};
 			// Collect scrollable ancestors from innermost to outermost, ending with the document scroller.
 			const scrollers: Element[] = [];
@@ -1301,16 +1344,30 @@ export class Scene {
 			for (const scroller of scrollers) {
 				const isDoc = scroller === docScroller || scroller === html || scroller === document.body;
 				const r = el.getBoundingClientRect();
+				const pair =
+					opts.other && (isDoc || hasDescendant(scroller, opts.other)) ? opts.other.getBoundingClientRect() : null;
+				const uTop = pair ? Math.min(r.top, pair.top) : r.top;
+				const uBottom = pair ? Math.max(r.bottom, pair.bottom) : r.bottom;
+				const uLeft = pair ? Math.min(r.left, pair.left) : r.left;
+				const uRight = pair ? Math.max(r.right, pair.right) : r.right;
 				let dx = 0;
 				let dy = 0;
 				if (isDoc) {
 					const canY = scroller.scrollHeight > scroller.clientHeight + 1;
 					const canX = scroller.scrollWidth > scroller.clientWidth + 1;
 					if (canY && (opts.mode || r.top < 0 || r.bottom > window.innerHeight)) {
-						dy = r.top + r.height / 2 - window.innerHeight * 0.45;
+						if (pair && uBottom - uTop <= window.innerHeight) {
+							dy = (uTop + uBottom) / 2 - window.innerHeight * 0.5;
+						} else {
+							dy = r.top + r.height / 2 - window.innerHeight * 0.45;
+						}
 					}
 					if (canX && (r.left < 0 || r.right > window.innerWidth)) {
-						dx = r.left + r.width / 2 - window.innerWidth * 0.5;
+						if (pair && uRight - uLeft <= window.innerWidth) {
+							dx = (uLeft + uRight) / 2 - window.innerWidth * 0.5;
+						} else {
+							dx = r.left + r.width / 2 - window.innerWidth * 0.5;
+						}
 					}
 				} else {
 					const sr = scroller.getBoundingClientRect();
@@ -1322,10 +1379,18 @@ export class Scene {
 					const cWidth = scroller.clientWidth * sx;
 					const cHeight = scroller.clientHeight * sy;
 					if (isScrollY(scroller) && (opts.mode === "uncover" || r.top < cTop || r.bottom > cTop + cHeight)) {
-						dy = (r.top + r.height / 2 - (cTop + cHeight * 0.5)) / sy;
+						if (pair && uBottom - uTop <= cHeight) {
+							dy = ((uTop + uBottom) / 2 - (cTop + cHeight * 0.5)) / sy;
+						} else {
+							dy = (r.top + r.height / 2 - (cTop + cHeight * 0.5)) / sy;
+						}
 					}
 					if (isScrollX(scroller) && (r.left < cLeft || r.right > cLeft + cWidth)) {
-						dx = (r.left + r.width / 2 - (cLeft + cWidth * 0.5)) / sx;
+						if (pair && uRight - uLeft <= cWidth) {
+							dx = ((uLeft + uRight) / 2 - (cLeft + cWidth * 0.5)) / sx;
+						} else {
+							dx = (r.left + r.width / 2 - (cLeft + cWidth * 0.5)) / sx;
+						}
 					}
 				}
 				const fromX = scroller.scrollLeft;
@@ -1367,7 +1432,23 @@ export class Scene {
 			return moved;
 		};
 		const evalOpts = { durOverride: duration ?? null, speed: this.pacing.speed, fast: this.fast, mode };
-		let moved = await loc.evaluate(scrollTargetInOwnFrame, evalOpts);
+		let moved: boolean;
+		if (alsoVisible && typeof loc.elementHandle === "function" && typeof alsoVisible.elementHandle === "function") {
+			const [toHandle, otherHandle] = await Promise.all([loc.elementHandle(), alsoVisible.elementHandle()]);
+			try {
+				const sameFrame = toHandle && otherHandle && (await toHandle.ownerFrame()) === (await otherHandle.ownerFrame());
+				if (toHandle && sameFrame) {
+					moved = await toHandle.evaluate(scrollTargetInOwnFrame, { ...evalOpts, other: otherHandle });
+				} else {
+					moved = await loc.evaluate(scrollTargetInOwnFrame, evalOpts);
+				}
+			} finally {
+				await otherHandle?.dispose().catch(() => {});
+				await toHandle?.dispose().catch(() => {});
+			}
+		} else {
+			moved = await loc.evaluate(scrollTargetInOwnFrame, evalOpts);
+		}
 		// If the target lives inside an iframe, also scroll enclosing frame elements into view.
 		if (typeof loc.elementHandle === "function") {
 			const handle = await loc.elementHandle();
