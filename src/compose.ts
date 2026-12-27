@@ -350,12 +350,15 @@ export function rezoom(
 	const samples: CursorSample[] = fs.existsSync(cursorFile)
 		? JSON.parse(fs.readFileSync(cursorFile, "utf8")).samples
 		: [];
+	const prevTrim = tl.options?.trimIdle && typeof tl.options.trimIdle === "object" ? tl.options.trimIdle : {};
 	const trimIdle =
 		overrides.trimIdle === undefined
 			? tl.options?.trimIdle
-			: overrides.trimIdle === true
-				? { ...(tl.options?.trimIdle || {}) }
-				: overrides.trimIdle;
+			: overrides.trimIdle === false
+				? false
+				: overrides.trimIdle === true
+					? { ...prevTrim }
+					: { ...prevTrim, ...overrides.trimIdle };
 	const projectPath = path.join(dir, `${tl.scenario}.openscreen`);
 	const cursor = overrides.cursor ?? tl.options?.cursor;
 	return compose(
